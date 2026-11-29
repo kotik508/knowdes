@@ -34,9 +34,12 @@ BATCH_SIZE = 500
 # Neighbors stops here, a walk over the whole graph is not a query.
 MAX_DEPTH = 3
 READ_LEVELS = ("leader", "follower")
-# A write aborts when another transaction holds its subject. It tries again with
-# a new transaction this often, waiting a little longer each time.
-TX_RETRIES = 5
+# A write aborts when another transaction holds the same fact. It tries again with
+# a new transaction, waiting a little longer each time.
+# How long a write keeps trying when its transaction aborts. A lock of a
+# transaction whose coordinator crashed is freed by the recovery of the
+# participant after node.TX_RECOVERY_AFTER (3 s), so this has to be longer.
+TX_PATIENCE = 5.0
 TX_BACKOFF = 0.05
 
 
@@ -117,12 +120,20 @@ class Client:
         kind = op.lower()
         facts = [{"op": kind, "s": s, "p": p, "o": o}, {"op": "r" + kind, "s": s, "p": p, "o": o}]
         reply: Message = {}
-        for attempt in range(TX_RETRIES):
+        loop = asyncio.get_running_loop()
+        end = loop.time() + TX_PATIENCE
+        attempt = 0
+        while True:
             reply = await self.transact(facts)
             if reply["decision"] == "commit":
                 return reply
-            await asyncio.sleep(TX_BACKOFF * (attempt + 1) * (1 + random.random()))
-        raise ConnectionError(f"{op} {s} {p} {o} aborted {TX_RETRIES} times: {reply}")
+            attempt += 1
+            if loop.time() >= end:
+                break
+            # Grows up to half a second, random so that two writers do not meet again.
+            pause = min(TX_BACKOFF * attempt, 0.5) * (1 + random.random())
+            await asyncio.sleep(pause)
+        raise ConnectionError(f"{op} {s} {p} {o} aborted {attempt} times: {reply}")
 
     async def transact(self, facts: list[dict[str, Any]], tx: str | None = None) -> Message:
         """Write facts on several shards with two-phase commit (#12): all or none.

@@ -128,6 +128,7 @@ async def test_put_writes_the_reverse_edge_in_the_same_transaction(tmp_path):
 
 async def test_no_fact_without_its_reverse_edge(tmp_path, monkeypatch):
     monkeypatch.setattr("knowdes.client.TX_BACKOFF", 0.01)
+    monkeypatch.setattr("knowdes.client.TX_PATIENCE", 0.5)
     cluster, nodes, client = await setup(tmp_path)
     try:
         a, b = two_subjects()
