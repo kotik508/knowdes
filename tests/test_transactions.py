@@ -32,20 +32,34 @@ def test_abort_drops_the_facts_and_frees_the_lock():
     assert store.transaction("t2") == "prepared"
 
 
-def test_second_transaction_on_a_locked_node_is_refused():
+def test_second_transaction_on_a_locked_fact_is_refused():
     store = ShardStore()
     store.apply(prepare("t1", FACT))
-    store.apply(prepare("t2", {**FACT, "o": "su"}))
+    store.apply(prepare("t2", {**FACT, "op": "delete"}))
     assert store.transaction("t2") == "refused"
     # A refused transaction never writes, even if a commit for it arrives.
     store.apply({"op": "commit", "tx": "t2"})
-    assert store.get("CSM13001") == {}
+    store.apply({"op": "commit", "tx": "t1"})
+    assert store.get("CSM13001") == {"teacher": ["niklander"]}
 
 
-def test_reverse_edge_locks_the_object():
+def test_other_facts_of_the_same_node_do_not_wait():
+    store = ShardStore()
+    store.apply(prepare("t1", FACT))
+    store.apply(prepare("t2", {**FACT, "o": "su"}))
+    store.apply(prepare("t3", {**REVERSE, "s": "DATA11001"}))
+    store.apply(prepare("t4", REVERSE))
+    assert [store.transaction(t) for t in ("t1", "t2", "t3", "t4")] == ["prepared"] * 4
+    for t in ("t1", "t2", "t3", "t4"):
+        store.apply({"op": "commit", "tx": t})
+    assert store.get("CSM13001") == {"teacher": ["niklander", "su"]}
+    assert store.incoming("niklander") == {"teacher": ["CSM13001", "DATA11001"]}
+
+
+def test_reverse_edge_locks_its_edge():
     store = ShardStore()
     store.apply(prepare("t1", REVERSE))
-    store.apply(prepare("t2", {"op": "put", "s": "niklander", "p": "room", "o": "B221"}))
+    store.apply(prepare("t2", {**REVERSE, "op": "rdelete"}))
     assert store.transaction("t2") == "refused"
     store.apply({"op": "commit", "tx": "t1"})
     assert store.incoming("niklander") == {"teacher": ["CSM13001"]}

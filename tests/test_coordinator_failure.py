@@ -51,13 +51,13 @@ async def test_participant_aborts_when_the_coordinator_never_decided(tmp_path):
 
         # b asks the new leader of the coordinator shard, which decides abort.
         async def free():
-            facts = [{"op": "put", "s": b, "p": "p", "o": "y"}]
+            facts = [{"op": "put", "s": b, "p": "p", "o": "x"}]
             # A new transaction each time, the first decision of one is final.
             reply = await client.transact(facts)
             return reply["decision"] == "commit"
 
         await wait_until(free)
-        assert await client.get(b) == {"p": ["y"]}
+        assert await client.get(b) == {"p": ["x"]}
         # The abort is final, a late coordinator with the same transaction gets it too.
         facts = [{"op": "put", "s": a, "p": "p", "o": "x"}]
         again = await client.transact(facts, tx="lost")
@@ -103,7 +103,7 @@ async def test_prepare_without_coordinator_waits(tmp_path):
         shard_b = shard_of(b, 3)
         await prepare(cluster, shard_b, "manual", [{"op": "put", "s": b, "p": "p", "o": "x"}], None)
         await asyncio.sleep(4.0)
-        facts = [{"op": "put", "s": b, "p": "p", "o": "y"}]
+        facts = [{"op": "delete", "s": b, "p": "p", "o": "x"}]
         assert (await client.transact(facts))["decision"] == "abort"
     finally:
         cluster.stop()

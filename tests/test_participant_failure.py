@@ -61,11 +61,11 @@ async def test_prepared_participant_keeps_its_lock_over_a_restart(tmp_path):
         cluster.stop()
         cluster.start()
         await cluster.wait_for_leaders(timeout=10.0)
-        # Still prepared, so another write of b on that shard is refused at first.
-        facts = [{"op": "put", "s": b, "p": "p", "o": "x"}]
+        # Still prepared, so another write of the same edge is refused at first.
+        facts = [{"op": "rdelete", "s": a, "p": "room", "o": b}]
         assert (await client.transact(facts))["decision"] == "abort"
 
-        # The coordinator never decided t, so recovery aborts it and frees b.
+        # The coordinator never decided t, so recovery aborts it and frees the edge.
         async def free():
             return (await client.transact(facts))["decision"] == "commit"
 

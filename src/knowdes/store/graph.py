@@ -12,8 +12,10 @@ after the other.
 
 Two-phase commit (#12) keeps its records here as well, so they are replicated
 and survive a leader change like any fact. A participant shard holds a prepared
-transaction with its facts and locks the nodes they touch until the decision
-comes. The coordinator shard holds the decision with the list of participants,
+transaction with its facts and locks the edges they touch until the decision
+comes. A lock covers one edge and not the whole node, so many courses can get
+the same teacher at once without waiting for each other. The coordinator
+shard holds the decision with the list of participants,
 which a new coordinator needs to finish what the old one started.
 """
 
@@ -38,8 +40,8 @@ class ShardStore:
         self.versions: dict[tuple[str, str], int] = {}
         # Participant side: tx id -> {"state", "facts"}.
         self.txs: dict[str, Command] = {}
-        # Node -> id of the prepared transaction that holds it.
-        self.locks: dict[str, str] = {}
+        # Edge -> id of the prepared transaction that holds it.
+        self.locks: dict[tuple[str, str, str, str], str] = {}
         # Coordinator side: tx id -> {"decision", "participants"}.
         self.decisions: dict[str, Command] = {}
 
@@ -151,9 +153,16 @@ class ShardStore:
         return {p: sorted(s) for p, s in self.into.get(obj, {}).items()}
 
 
-def _lock_key(fact: Command) -> str:
-    """The node a fact changes on this shard: the subject, for a reverse edge the object."""
-    return fact["o"] if fact["op"] in ("rput", "rdelete") else fact["s"]
+def _lock_key(fact: Command) -> tuple[str, str, str, str]:
+    """The edge a fact changes on this shard, in the index it changes.
+
+    A put and a delete of the same fact conflict, two different facts never do,
+    even with the same subject or object: facts are a set and every edge is
+    added or removed on its own.
+    """
+    if fact["op"] in ("rput", "rdelete"):
+        return ("in", fact["o"], fact["p"], fact["s"])
+    return ("out", fact["s"], fact["p"], fact["o"])
 
 
 def _add(index: dict[str, Edges], key: str, p: str, value: str) -> None:

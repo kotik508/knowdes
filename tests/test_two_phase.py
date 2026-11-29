@@ -46,18 +46,18 @@ async def test_both_shards_commit(tmp_path):
         cluster.stop()
 
 
-async def test_a_locked_node_aborts_on_every_shard(tmp_path):
+async def test_a_locked_fact_aborts_on_every_shard(tmp_path):
     cluster, nodes, client = await setup(tmp_path)
     try:
         a, b = two_subjects()
-        # Another transaction holds b on its shard and has not been decided.
+        # Another transaction holds the same fact of b and has not been decided.
         leaders = await cluster.leaders()
         shard_b = shard_of(b, cluster.shards)
         blocker = {
             "type": "Prepare",
             "shard": shard_b,
             "tx": "blocker",
-            "facts": [{"op": "put", "s": b, "p": "building", "o": "Physicum"}],
+            "facts": [{"op": "delete", "s": b, "p": "building", "o": "Exactum"}],
         }
         vote = await protocol.request(nodes[leaders[shard_b]], blocker, 2.0)
         assert vote["vote"] is True
@@ -133,17 +133,17 @@ async def test_no_fact_without_its_reverse_edge(tmp_path, monkeypatch):
         a, b = two_subjects()
         leaders = await cluster.leaders()
         shard_b = shard_of(b, cluster.shards)
-        # Another transaction holds b, so the reverse edge cannot be written.
+        # Another transaction holds the reverse edge, so it cannot be written.
         blocker = {
             "type": "Prepare",
             "shard": shard_b,
             "tx": "blocker",
-            "facts": [{"op": "rput", "s": "other", "p": "room", "o": b}],
+            "facts": [{"op": "rdelete", "s": a, "p": "room", "o": b}],
         }
         assert (await protocol.request(nodes[leaders[shard_b]], blocker, 2.0))["vote"] is True
         try:
             await client.put(a, "room", b)
-            raise AssertionError("put went through a locked object")
+            raise AssertionError("put went through a locked edge")
         except ConnectionError as err:
             assert "aborted" in str(err)
         # The forward fact did not go in alone.

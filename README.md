@@ -82,7 +82,7 @@ uv run knowdes neighbors niklander --direction in --depth 2
 uv run knowdes delete CSM13001 teacher niklander
 ```
 
-A plain write and its reverse edge on the shard of the object go in one two-phase commit (#12), so either both are there or neither is. If another transaction holds the subject or the object, the write aborts and the client tries again a few times. Facts with a source version get no reverse edge, because a newer version replaces the old value and its old reverse edge would stay behind.
+A plain write and its reverse edge on the shard of the object go in one two-phase commit (#12), so either both are there or neither is. If another transaction holds the same fact or reverse edge, the write aborts and the client tries again a few times. Locks cover one edge, so many facts with the same subject or object (twenty courses with the same teacher) go through at the same time. Facts with a source version get no reverse edge, because a newer version replaces the old value and its old reverse edge would stay behind.
 
 If the coordinator fails, a participant does not wait forever. A shard whose transaction stays prepared for three seconds asks the leader of the coordinator shard for the decision. The decision is in that shard's Raft log, so a new leader knows it. If there is none yet, the coordinator shard decides abort itself. The first decision in the log is final, so a coordinator that comes back later cannot turn it into a commit.
 
