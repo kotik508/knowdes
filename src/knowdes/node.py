@@ -538,6 +538,8 @@ class StorageNode:
             "paused": self.paused,
             "isolated": sorted(self.isolated),
             "shards": [g.status() for g in self.groups.values()],
+            # Every node this one knows, so the gateway also finds a node that joined later.
+            "addresses": {n: list(a) for n, a in sorted(self.addresses.items())},
         }
 
 

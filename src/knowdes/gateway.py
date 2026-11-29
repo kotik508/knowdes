@@ -6,7 +6,8 @@ merges their events into one stream, and it passes requests from the console
 to a router or, for Control, to the node they name.
 
     GET  /events    server-sent events, the last events first and then every new one,
-                    plus the status of all nodes twice a second
+                    plus the status of all nodes twice a second, a node that
+                    joins later is found through the Status of the others
     GET  /status    the latest status of all nodes as JSON
     POST /request   one message as JSON, answered with the reply and the time it took
     GET  /          the console page from console/, once it exists
@@ -151,9 +152,24 @@ class Gateway:
             nodes = list(self.nodes)
             replies = await asyncio.gather(*(self._status_of(n) for n in nodes))
             self.status = dict(zip(nodes, replies, strict=True))
+            for reply in replies:
+                self.learn(reply)
             self.polled = time.time()
             self.publish("status", self.snapshot())
             await asyncio.sleep(POLL)
+
+    def learn(self, reply: Message | None) -> None:
+        """Add the nodes a Status reply knows and the gateway does not, e.g. a node that joined.
+
+        From the next poll on the new node has its card and its events are in the timeline.
+        """
+        for node, address in ((reply or {}).get("addresses") or {}).items():
+            if node in self.nodes:
+                continue
+            self.nodes[node] = (address[0], int(address[1]))
+            self.status[node] = None
+            if self.server is not None:
+                self._tasks.append(asyncio.create_task(self._follow(node)))
 
     # Requests from the console.
 

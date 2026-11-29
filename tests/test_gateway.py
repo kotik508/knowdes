@@ -7,6 +7,7 @@ import json
 from cluster import LocalCluster
 
 from knowdes.gateway import STATIC, Gateway
+from knowdes.placement import add_replica
 
 ALL = {"n1", "n2", "n3"}
 
@@ -238,3 +239,27 @@ async def test_events_of_a_transaction_reach_the_console(tmp_path):
     assert 'id="txs"' in page
     for kind in ('"prepare"', '"decide"', '"tx committed"', '"recovered"'):
         assert kind in page
+
+
+async def test_a_node_that_joins_gets_a_card(tmp_path):
+    cluster = LocalCluster(data_dir=tmp_path, spare=("n4",))
+    cluster.start()
+    nodes = {n: ("127.0.0.1", p) for n, p in cluster.ports.items() if n != "n4"}
+    gateway = Gateway(dict(nodes), cluster.shards, tmp_path)
+    try:
+        await cluster.wait_for_leaders()
+        await gateway.start("127.0.0.1", 0)
+        cluster.start("n4")
+        for shard in range(cluster.shards):
+            reply = await add_replica(
+                nodes, cluster.shards, shard, "n4", f"127.0.0.1:{cluster.ports['n4']}"
+            )
+            assert reply["ok"], reply
+        async with asyncio.timeout(10):
+            while (gateway.status.get("n4") or {}).get("node") != "n4":
+                await asyncio.sleep(0.1)
+        status, payload = await http(gateway, "GET", "/status")
+        assert "n4" in json.loads(payload)["nodes"]
+    finally:
+        await gateway.stop()
+        cluster.stop()
