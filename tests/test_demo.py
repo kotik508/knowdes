@@ -38,3 +38,16 @@ async def test_paused_leader_is_replaced(tmp_path):
         assert not status[old]["paused"]
     finally:
         cluster.stop()
+
+
+async def test_follower_read_ends_with_the_new_fact(tmp_path):
+    cluster = LocalCluster(data_dir=tmp_path)
+    cluster.start()
+    nodes = {n: ("127.0.0.1", p) for n, p in cluster.ports.items()}
+    lines: list[str] = []
+    try:
+        await cluster.wait_for_leaders()
+        await Demo(nodes, cluster.shards, say=lines.append).while_away()
+    finally:
+        cluster.stop()
+    assert "room_changed" in lines[-1]

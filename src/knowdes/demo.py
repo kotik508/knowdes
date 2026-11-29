@@ -113,9 +113,22 @@ class Demo:
         reply = await self.client.put("CSM13001", "room_changed", "Exactum_B123")
         self.say(f"put during the failure: {reply['decision']}")
         got = await self.client.read("CSM13001", "follower")
-        # A follower may be a few entries behind, the put above can be missing here.
         predicates = ", ".join(sorted(got["facts"]))
         self.say(f"follower read from {got['node']}, applied {got['applied']}: {predicates}")
+        if "room_changed" in got["facts"]:
+            return
+        # The follower is a few entries behind. Show how long it takes until it has the put.
+        last: dict = {}
+
+        async def has_it() -> bool:
+            last.update(await self.client.read("CSM13001", "follower"))
+            return "room_changed" in last["facts"]
+
+        took = await until(has_it)
+        self.say(
+            f"{last['node']} was behind, it has room_changed after {took * 1000:.0f} ms "
+            f"(applied {last['applied']})"
+        )
 
     async def come_back(self, node: str) -> None:
         await control(self.nodes[node], "resume")
