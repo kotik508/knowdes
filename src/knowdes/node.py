@@ -23,6 +23,7 @@ import argparse
 import asyncio
 import contextlib
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,13 @@ TX_PATIENCE = 2.0
 # normal case the Commit or Abort arrives first.
 TX_RECOVERY_AFTER = 3.0
 TX_RECOVERY_INTERVAL = 0.25
+# Every node checks this often whether it leads more shards than its share. A
+# leader keeps a shard at least SPREAD_AFTER seconds before it hands it on, so
+# the leaders do not move while an election or a comeback is still going on.
+SPREAD_INTERVAL = 1.0
+SPREAD_AFTER = 2.0
+# A peer that answered within this time counts as up.
+SPREAD_ALIVE = 1.0
 # Ops a transaction may write: facts and reverse edges.
 TX_FACT_OPS = ("put", "delete", "rput", "rdelete")
 
@@ -76,6 +84,7 @@ class StorageNode:
         # Recovery of prepared transactions (#12): when this node first saw each one open.
         self.open_since: dict[tuple[int, str], float] = {}
         self.recovery: asyncio.Task | None = None
+        self.spreading: asyncio.Task | None = None
 
     def add_group(self, shard: int, members: list[str]) -> RaftGroup:
         self.stores[shard] = store = ShardStore()
@@ -125,10 +134,12 @@ class StorageNode:
         for group in self.groups.values():
             group.start()
         self.recovery = asyncio.create_task(self.recover_loop())
+        self.spreading = asyncio.create_task(self.spread_loop())
 
     async def stop(self) -> None:
-        if self.recovery is not None:
-            self.recovery.cancel()
+        for task in (self.recovery, self.spreading):
+            if task is not None:
+                task.cancel()
         for group in self.groups.values():
             await group.stop()
         if self.server is not None:
@@ -390,6 +401,49 @@ class StorageNode:
             self.events.emit("decide", group.shard, tx=tx, decision="abort", recovered=True)
         decision = store.decision(tx)["decision"]
         return {"type": "Decision", "ok": True, "tx": tx, "decision": decision}
+
+    async def spread_loop(self) -> None:
+        """Hand shards on while this node leads clearly more of them than another.
+
+        Every node replicates every shard, so the elections after a start or a crash
+        often put several leaders on one node, which then does the work of all of
+        them while the others wait (#14). Each node counts the leaders as it sees
+        them and moves one shard at a time to a node that is up and leads at least
+        two fewer, with the same TimeoutNow transfer as placement.balance. That
+        condition gets smaller with every move, so two nodes never pass a shard back
+        and forth.
+        """
+        while True:
+            await asyncio.sleep(SPREAD_INTERVAL)
+            if self.paused:
+                continue
+            with contextlib.suppress(NotLeaderError, ValueError):
+                await self.spread_once()
+
+    async def spread_once(self) -> bool:
+        count = dict.fromkeys(self.addresses, 0)
+        for group in self.groups.values():
+            if group.leader in count:
+                count[group.leader] += 1
+        now = time.monotonic()
+        mine = sorted(
+            (s for s, g in self.groups.items() if g.is_leader()),
+            key=lambda s: self.groups[s].leader_since,
+        )
+        for shard in mine:
+            group = self.groups[shard]
+            if now - group.leader_since < SPREAD_AFTER:
+                continue
+            alive = [
+                p
+                for p in group.peers
+                if p not in self.isolated and now - group.answered.get(p, 0.0) < SPREAD_ALIVE
+            ]
+            target = min(alive, key=lambda p: (count.get(p, 0), p), default=None)
+            if target is not None and count.get(target, 0) + 2 <= count[self.id]:
+                self.events.emit("spread", shard, target=target)
+                return await group.transfer(target)
+        return False
 
     async def recover_loop(self) -> None:
         """Finish transactions whose coordinator did not send Commit or Abort."""

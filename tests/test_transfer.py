@@ -81,3 +81,29 @@ async def test_transfer_over_tcp(tmp_path):
         assert other["type"] == "Error"
     finally:
         cluster.stop()
+
+
+async def test_nodes_spread_the_leaders_by_themselves(tmp_path):
+    cluster = LocalCluster(data_dir=tmp_path)
+    cluster.start()
+    try:
+        leaders = await cluster.wait_for_leaders()
+        # Put every leader on n1, as after a start where n1 won all elections.
+        for shard, leader in leaders.items():
+            if leader != "n1":
+                msg = {"type": "Control", "action": "transfer", "shard": shard, "target": "n1"}
+                assert (await cluster.request(leader, msg, 3.0))["ok"]
+        for _ in range(40):
+            if set((await cluster.leaders()).values()) == {"n1"}:
+                break
+            await asyncio.sleep(0.05)
+        assert set((await cluster.leaders()).values()) == {"n1"}
+        # n1 hands two shards on after SPREAD_AFTER, one per round.
+        for _ in range(200):
+            if sorted((await cluster.leaders()).values()) == ["n1", "n2", "n3"]:
+                break
+            await asyncio.sleep(0.05)
+        assert sorted((await cluster.leaders()).values()) == ["n1", "n2", "n3"]
+        assert (await cluster.put(0, "after spread"))["ok"]
+    finally:
+        cluster.stop()

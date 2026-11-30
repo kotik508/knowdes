@@ -106,6 +106,9 @@ class RaftGroup:
         self.paused = False
         # Leader only: the replica it hands over to, while the handover runs (#14).
         self.transferring: str | None = None
+        # When this node last became leader and when each peer last answered it.
+        self.leader_since = 0.0
+        self.answered: dict[str, float] = {}
         # Leader only: replicas that get the log but do not vote yet (#14).
         self.learners: set[str] = set()
         self._tasks: list[asyncio.Task] = []
@@ -243,6 +246,8 @@ class RaftGroup:
             raise RuntimeError("only a candidate can become leader")
         self.role = Role.LEADER
         self.leader = self.id
+        self.leader_since = time.monotonic()
+        self.answered = {}
         self.event("leader")
         self.next_index = {p: self.last_index + 1 for p in self.peers}
         self.match_index = {p: 0 for p in self.peers}
@@ -335,6 +340,7 @@ class RaftGroup:
         reply = await self.send(peer, request)
         if reply is None or self.observe_term(reply["term"]):
             return False
+        self.answered[peer] = time.monotonic()
         if self.role is not Role.LEADER or self.term != term or peer not in self.next_index:
             return False
         if reply["success"]:

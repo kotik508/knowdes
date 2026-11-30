@@ -29,7 +29,7 @@ and `deploy/demo.sh stop` at the end, which also deletes `data/demo/`. The same 
 | 4 Writes go on | one put and a follower read | the put commits without the paused node | two of three replicas are a majority. If the follower is still behind, the script waits and shows how long it took until it has the put |
 | 5 Comeback | resumes the node and waits until it has caught up | the card shows how far behind it is until the number is gone | the node finds the newer term, becomes a follower and gets the missing entries |
 | 6 Fourth node | n4 joins every shard, then one more put | n4 gets its own card, the gateway finds it through the status of the others. Replicas in the commit events can now reach 4 | the project description asks to begin with three nodes and show four and more |
-| 7 Spread | moves leaders so that n1, n2 and n3 lead one shard each | the new leader is elected at once, without waiting for a timeout | leader transfer with TimeoutNow from the Raft thesis |
+| 7 Spread | moves leaders so that n1, n2 and n3 lead one shard each, often they are spread already | the new leader is elected at once, without waiting for a timeout | leader transfer with TimeoutNow from the Raft thesis. A node that leads two more shards than another hands one on by itself after two seconds |
 
 If time is left, the query panel of the console can run a Neighbors query over the reverse edges, for example from `CSM13001` with depth 2.
 
