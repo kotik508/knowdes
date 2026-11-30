@@ -90,3 +90,30 @@ def test_first_decision_of_the_coordinator_is_final():
     store.apply({"op": "decide", "tx": "t1", "decision": "abort", "participants": [0]})
     assert store.decision("t1") == {"decision": "commit", "participants": [0, 2]}
     assert store.decision("t9") is None
+
+
+def test_coordinator_facts_come_with_the_decision():
+    store = ShardStore()
+    decide = {"op": "decide", "tx": "t1", "decision": "commit", "participants": [2]}
+    store.apply({**decide, "facts": [FACT]})
+    assert store.get("CSM13001") == {"teacher": ["niklander"]}
+    assert store.decision("t1")["local_vote"] is True
+
+
+def test_a_locked_coordinator_fact_turns_the_decision_into_abort():
+    store = ShardStore()
+    store.apply(prepare("t1", {**FACT, "op": "delete"}))
+    decide = {"op": "decide", "tx": "t2", "decision": "commit", "participants": [2]}
+    store.apply({**decide, "facts": [FACT]})
+    assert store.decision("t2")["decision"] == "abort"
+    assert store.decision("t2")["local_vote"] is False
+    assert store.get("CSM13001") == {}
+
+
+def test_coordinator_facts_after_a_recovered_abort_stay_out():
+    store = ShardStore()
+    store.apply({"op": "decide", "tx": "t1", "decision": "abort", "participants": []})
+    decide = {"op": "decide", "tx": "t1", "decision": "commit", "participants": [2]}
+    store.apply({**decide, "facts": [FACT]})
+    assert store.decision("t1")["decision"] == "abort"
+    assert store.get("CSM13001") == {}

@@ -296,6 +296,9 @@ class StorageNode:
             return {"type": "Error", "id": m.get("id"), "error": f"bad transaction: {err}"}
         if any(not 0 <= shard < self.shards for shard in writes):
             return {"type": "Error", "id": m.get("id"), "error": "unknown shard"}
+        # The facts of this shard come with the decision, only the others prepare.
+        # A write whose facts are all on this shard is a single log entry.
+        local = writes.pop(group.shard, [])
         participants = sorted(writes)
         replies = await asyncio.gather(
             *(
@@ -315,7 +318,13 @@ class StorageNode:
             shard: bool(r and r.get("vote")) for shard, r in zip(participants, replies, strict=True)
         }
         decision = "commit" if all(votes.values()) else "abort"
-        record = {"op": "decide", "tx": tx, "decision": decision, "participants": participants}
+        record = {
+            "op": "decide",
+            "tx": tx,
+            "decision": decision,
+            "participants": participants,
+            "facts": local if decision == "commit" else [],
+        }
         try:
             index = await group.propose(record)
         except NotLeaderError as err:
@@ -324,8 +333,15 @@ class StorageNode:
         except TimeoutError:
             return {"type": "Error", "id": m.get("id"), "error": "decision not committed"}
         # A decision once in the log is final, the store keeps the first one.
-        decision = self.stores[group.shard].decision(tx)["decision"]
+        decided = self.stores[group.shard].decision(tx)
+        decision = decided["decision"]
+        if local:
+            votes[group.shard] = decided.get("local_vote", True)
+            self.events.emit("prepare", group.shard, tx=tx, vote=votes[group.shard])
         self.events.emit("decide", group.shard, tx=tx, decision=decision, votes=votes)
+        if local:
+            state = "committed" if decision == "commit" else "aborted"
+            self.events.emit(f"tx {state}", group.shard, tx=tx)
         kind = "Commit" if decision == "commit" else "Abort"
         acks = await asyncio.gather(
             *(self.ask_leader(shard, {"type": kind, "tx": tx}) for shard in participants)
@@ -341,7 +357,7 @@ class StorageNode:
             "ok": True,
             "tx": tx,
             "decision": decision,
-            "votes": {str(k): v for k, v in votes.items()},
+            "votes": {str(k): v for k, v in sorted(votes.items())},
             "index": index,
             "pending": pending,
         }

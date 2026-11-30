@@ -15,8 +15,9 @@ and survive a leader change like any fact. A participant shard holds a prepared
 transaction with its facts and locks the edges they touch until the decision
 comes. A lock covers one edge and not the whole node, so many courses can get
 the same teacher at once without waiting for each other. The coordinator
-shard holds the decision with the list of participants,
-which a new coordinator needs to finish what the old one started.
+shard holds the decision with the list of participants, which a new
+coordinator needs to finish what the old one started. Its own facts come with
+the decision in the same entry, so they need no prepare.
 """
 
 from __future__ import annotations
@@ -92,10 +93,25 @@ class ShardStore:
         tx = str(command["tx"])
         if op == "decide":
             # The first decision is final, a repeated one changes nothing.
-            self.decisions.setdefault(
-                tx,
-                {"decision": command["decision"], "participants": list(command["participants"])},
-            )
+            if tx in self.decisions:
+                return
+            record = {
+                "decision": command["decision"],
+                "participants": list(command["participants"]),
+            }
+            # The facts of the coordinator shard itself come with the decision, so this
+            # shard needs no prepare of its own. They go in with the decision or not at
+            # all, and a lock of another transaction on one of them turns it into abort.
+            facts = list(command.get("facts") or [])
+            if facts:
+                busy = any(self.locks.get(_lock_key(f), tx) != tx for f in facts)
+                record["local_vote"] = not busy
+                if busy:
+                    record["decision"] = "abort"
+            self.decisions[tx] = record
+            if record["decision"] == "commit":
+                for fact in facts:
+                    self.apply(fact)
             return
         record = self.txs.get(tx)
         if op == "prepare":
