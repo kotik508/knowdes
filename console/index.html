@@ -5,88 +5,207 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>knowdes console</title>
 <style>
+  /* Colours as in the design plan: yellow is the leader and its replication, blue the
+     router and transactions, orange elections, black faults and handovers. */
   :root {
-    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #dddbd5;
-    --leader: #1f6f4a; --candidate: #a3620a; --follower: #3b4a6b; --down: #b3b1ab; --bad: #a3261f;
-    font: 14px/1.4 system-ui, sans-serif;
+    --ink: #000; --soft: #555; --fill: #d9d9d9; --line: #bdbdbd; --bg: #fff;
+    --acc: #ffd400; --blu: #0050b4; --own: #e69f00;
+    font: 15px/1.4 "Source Sans 3", "Source Sans Pro", "Segoe UI", system-ui, sans-serif;
+    color: var(--ink); background: var(--bg);
   }
-  body { margin: 0; background: var(--bg); color: var(--ink); }
-  header { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; gap: 16px; align-items: baseline; }
-  header h1 { font-size: 16px; margin: 0; }
-  header span { color: var(--muted); }
-  main { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; padding: 16px; }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px; }
-  h2 { font-size: 13px; margin: 0 0 8px; color: var(--muted); font-weight: 600; }
-  #nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
-  .node { border: 1px solid var(--line); border-radius: 4px; padding: 8px; }
-  .node.down { color: var(--down); }
-  .node.paused { border-style: dashed; }
-  .node b { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
-  .node b button { font-size: 12px; padding: 1px 6px; }
-  .replica { display: grid; grid-template-columns: 64px 1fr; gap: 4px; font-variant-numeric: tabular-nums; }
-  .role-leader { color: var(--leader); font-weight: 600; }
-  .role-candidate { color: var(--candidate); }
-  .role-follower { color: var(--follower); }
-  #timeline { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow: auto; font: 12px/1.5 ui-monospace, monospace; }
-  #timeline li { border-bottom: 1px solid var(--line); padding: 2px 0; }
-  #timeline .t { color: var(--muted); }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  header { display: flex; align-items: center; gap: 24px; padding: 14px 20px; border-bottom: 1.6px solid var(--ink); flex-wrap: wrap; }
+  header h1 { font-size: 22px; margin: 0; font-weight: 700; letter-spacing: -0.01em; }
+  #conn { color: var(--soft); }
+  #conn.lost { color: var(--ink); background: var(--acc); padding: 0 6px; }
+  .load { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+  .load span { color: var(--soft); }
+  .seg { display: inline-flex; border: 0.8px solid var(--ink); border-radius: 3px; overflow: hidden; }
+  .seg button { border: 0; border-right: 0.8px solid var(--ink); background: var(--bg); padding: 3px 10px; font: inherit; cursor: pointer; }
+  .seg button:last-child { border-right: 0; }
+  .seg button.on { background: var(--blu); color: #fff; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--blu); outline-offset: 1px; }
+
+  main { display: grid; grid-template-columns: minmax(0, 7fr) minmax(320px, 4fr); gap: 0; }
+  .pane { padding: 14px 20px; border-bottom: 0.8px solid var(--line); min-width: 0; }
+  .pane + .pane, .right { border-left: 0.8px solid var(--line); }
+  h2 { font-size: 15px; margin: 0 0 8px; font-weight: 700; }
+  .bar-head { display: flex; align-items: baseline; gap: 12px; }
+  #ctl { color: var(--soft); font-size: 14px; }
+
+  /* Topology: links and messages on a canvas, the nodes as HTML on top. */
+  #topo { position: relative; height: 470px; }
+  #wires { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .node { position: absolute; width: 232px; transform: translate(-50%, -50%); background: var(--bg);
+          border: 0.8px solid var(--ink); border-radius: 3px; padding: 8px 10px 9px; }
+  .node.paused { border-style: dashed; color: var(--soft); }
+  .node.gone { border-color: var(--line); color: var(--line); }
+  .node.isolated { border-width: 1.6px; }
+  .node .head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+  .node .head b { font-size: 18px; }
+  .node .head .state { color: var(--soft); font-size: 13px; flex: 1; }
+  .node .acts { display: flex; gap: 4px; }
+  .node .acts button { font: 12px/1 inherit; font-family: inherit; padding: 3px 6px; border: 0.8px solid var(--ink); border-radius: 3px; background: var(--bg); cursor: pointer; }
+  .node .acts button:hover { background: var(--fill); }
+  .node .acts button:disabled { color: var(--line); border-color: var(--line); cursor: default; }
+  .rep { display: grid; grid-template-columns: 22px 66px 1fr 40px; align-items: center; gap: 6px; height: 24px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .rep .s { color: var(--soft); }
+  .role { border: 0.8px solid var(--ink); border-radius: 3px; text-align: center; font-size: 12px; line-height: 17px; }
+  .role.leader { background: var(--acc); font-weight: 700; }
+  .role.candidate { background: var(--own); }
+  .role.learner, .role.stale { border-style: dashed; }
+  .bar { height: 8px; background: var(--fill); border-radius: 1px; position: relative; overflow: hidden; }
+  .bar i { position: absolute; inset: 0 auto 0 0; background: var(--ink); }
+  .rep.lead .bar i { background: var(--ink); }
+  .bar em { position: absolute; inset: 0 auto 0 0; background: var(--acc); }
+  .rep .n { text-align: right; color: var(--soft); }
+  .rep .n.behind { color: var(--ink); font-weight: 700; }
+  .flash { animation: flash 0.9s ease-out; }
+  @keyframes flash { from { box-shadow: 0 0 0 6px var(--acc); } to { box-shadow: 0 0 0 0 var(--acc); } }
+  .router { position: absolute; transform: translate(-50%, -50%); background: var(--blu); color: #fff;
+            border-radius: 3px; padding: 6px 12px; text-align: center; font-size: 13px; min-width: 120px; }
+  .router b { display: block; font-size: 16px; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; color: var(--soft); font-size: 13px; margin-top: 4px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 0.8px solid var(--ink); margin-right: 5px; vertical-align: -1px; }
+
+  /* Throughput */
+  #chart { width: 100%; height: 170px; display: block; }
+  .readout { display: flex; gap: 18px; color: var(--soft); font-size: 14px; margin: 4px 0 0 44px; font-variant-numeric: tabular-nums; }
+  .readout .key { display: inline-block; width: 14px; height: 3px; vertical-align: 4px; margin-right: 6px; }
+  .readout b { color: var(--ink); font-weight: 600; }
+
+  /* Transactions as lanes, one row per shard. */
+  #txs { list-style: none; margin: 0; padding: 0; height: 760px; overflow: auto; }
+  #txs li { padding: 5px 4px; border-bottom: 0.8px solid var(--fill); cursor: pointer; }
+  #txs li.chosen { background: #fff7c2; }
+  #txs .top { display: flex; gap: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  #txs .id { font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 12px; }
+  #txs .commit { font-weight: 700; }
+  #txs .abort { font-weight: 700; background: var(--ink); color: #fff; padding: 0 4px; }
+  #txs .open { color: var(--own); font-weight: 700; }
+  #txs .ms { color: var(--soft); }
+  #txs svg { display: block; margin-top: 3px; }
+  .empty { color: var(--soft); font-size: 14px; }
+  .steps { position: relative; height: 18px; font-size: 12px; color: var(--soft); border-bottom: 0.8px solid var(--ink); }
+  .steps span { position: absolute; transform: translateX(-50%); }
+  .steps span:nth-child(1) { left: 74px; } .steps span:nth-child(2) { left: 154px; } .steps span:nth-child(3) { left: 234px; }
+  #txs li { display: grid; grid-template-columns: 250px auto; justify-content: start; align-items: center; gap: 18px; }
+  #txs .top { gap: 10px; }
+
+  /* Query and graph */
+  form { display: grid; grid-template-columns: 74px 1fr 74px 1fr; gap: 6px 8px; align-items: center; }
+  form label { color: var(--soft); font-size: 14px; }
+  input, select { font: inherit; padding: 3px 6px; border: 0.8px solid var(--ink); border-radius: 3px; background: var(--bg); min-width: 0; }
+  form .go { grid-column: 2 / -1; display: flex; gap: 8px; align-items: center; }
+  form .go button { font: inherit; padding: 3px 14px; border: 0; border-radius: 3px; background: var(--blu); color: #fff; cursor: pointer; }
+  #took { color: var(--soft); font-size: 14px; }
+  #graph { width: 100%; height: 300px; display: block; margin-top: 10px; border-top: 0.8px solid var(--fill); }
+  #answer { font: 12px/1.45 ui-monospace, "DejaVu Sans Mono", monospace; max-height: 160px; overflow: auto; background: #f3f3f3; padding: 6px 8px; margin: 6px 0 0; white-space: pre-wrap; }
+  #answer.error { background: var(--ink); color: #fff; }
+
+  /* Timeline */
+  .filters { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; font-size: 14px; }
+  .filters label { color: var(--soft); }
+  .filters select { padding: 1px 4px; }
+  #f-count { color: var(--soft); }
+  #f-tx button { font: inherit; font-size: 12px; border: 0.8px solid var(--ink); background: var(--bg); border-radius: 3px; }
+  #timeline { list-style: none; margin: 0; padding: 0; height: 330px; overflow: auto; font: 12px/1.55 ui-monospace, "DejaVu Sans Mono", monospace; }
+  #timeline li { display: grid; grid-template-columns: 62px 26px 26px 1fr; gap: 6px; border-bottom: 0.8px solid #eee; white-space: nowrap; }
+  #timeline li > span:last-child { overflow: hidden; text-overflow: ellipsis; }
   #timeline li.hidden { display: none; }
-  .filters { display: flex; gap: 12px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
-  .filters label { color: var(--muted); }
-  form { display: grid; grid-template-columns: 90px 1fr; gap: 6px; align-items: center; }
-  input, select, button { font: inherit; padding: 4px 6px; }
-  button { grid-column: 2; justify-self: start; }
-  pre { background: var(--bg); padding: 8px; overflow: auto; max-height: 30vh; font-size: 12px; }
-  .error { color: var(--bad); }
-  #txs { list-style: none; margin: 0; padding: 0; max-height: 40vh; overflow: auto; font: 12px/1.5 ui-monospace, monospace; }
-  #txs li { border-bottom: 1px solid var(--line); padding: 4px 0; cursor: pointer; }
-  #txs li.chosen { background: var(--bg); }
-  #txs .commit { color: var(--leader); font-weight: 600; }
-  #txs .abort { color: var(--bad); font-weight: 600; }
-  #txs .open { color: var(--candidate); }
-  #txs .steps, #txs .t { color: var(--muted); }
-  #txs .steps { padding-left: 1em; }
-  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+  #timeline .t { color: var(--soft); }
+  #timeline .k { font-weight: 700; }
+  #timeline .k-leader { background: var(--acc); }
+  #timeline .k-election, #timeline .k-vote { color: #8a5d00; }
+  #timeline .k-decide, #timeline .k-prepare { color: var(--blu); }
+  #timeline .k-pause, #timeline .k-isolate, #timeline .k-down { background: var(--ink); color: #fff; }
+
+  @media (max-width: 1100px) {
+    main { grid-template-columns: 1fr; }
+    .pane + .pane, .right { border-left: 0; }
+    #topo { height: 760px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .flash { animation: none; } }
 </style>
 </head>
 <body>
-<header><h1>knowdes</h1><span id="conn">connecting</span></header>
+<header>
+  <h1>knowdes</h1>
+  <span id="conn">connecting</span>
+  <span id="summary"></span>
+  <div class="load">
+    <span>Load</span>
+    <div class="seg" id="load" role="group" aria-label="Concurrent writers">
+      <button type="button" data-n="0" class="on">off</button>
+      <button type="button" data-n="1">1</button>
+      <button type="button" data-n="8">8</button>
+      <button type="button" data-n="32">32</button>
+    </div>
+  </div>
+</header>
 <main>
   <div>
-    <section><h2>Cluster</h2><div id="nodes"></div></section>
-    <section style="margin-top:16px"><h2>Timeline</h2>
-      <div class="filters">
-        <label>Shard <select id="f-shard"><option value="">all</option></select></label>
-        <label>Kind <select id="f-kind"><option value="">all</option></select></label>
-        <label>Node <select id="f-node"><option value="">all</option></select></label>
-        <span id="f-tx" hidden>Transaction <b></b> <button type="button">all</button></span>
-        <span id="f-count"></span>
+    <section class="pane">
+      <div class="bar-head"><h2>Cluster</h2><span id="ctl"></span></div>
+      <div id="topo"><canvas id="wires"></canvas></div>
+      <div class="legend">
+        <span><i style="background:var(--acc)"></i>replication</span>
+        <span><i style="background:var(--own)"></i>vote</span>
+        <span><i style="background:var(--blu)"></i>two-phase commit</span>
+        <span><i style="background:var(--ink)"></i>handover</span>
       </div>
-      <ul id="timeline"></ul></section>
+    </section>
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)">
+      <section class="pane">
+        <h2>Query</h2>
+        <form id="query">
+          <label for="type">Request</label>
+          <select id="type"><option>Get</option><option>Neighbors</option><option>Put</option><option>Delete</option></select>
+          <label for="read">Read</label>
+          <select id="read"><option value="leader">leader</option><option value="follower">follower</option></select>
+          <label for="s">Subject</label><input id="s" required value="CSM13001">
+          <label for="p">Predicate</label><input id="p">
+          <label for="o">Object</label><input id="o">
+          <label for="depth">Depth</label><input id="depth" type="number" min="1" max="3" value="2">
+          <div class="go"><button>Send</button><span id="took"></span></div>
+        </form>
+        <svg id="graph" role="img" aria-label="Facts around the subject"></svg>
+        <pre id="answer" hidden></pre>
+      </section>
+      <section class="pane">
+        <h2>Timeline</h2>
+        <div class="filters">
+          <label>Shard <select id="f-shard"><option value="">all</option></select></label>
+          <label>Kind <select id="f-kind"><option value="">all</option></select></label>
+          <label>Node <select id="f-node"><option value="">all</option></select></label>
+          <span id="f-tx" hidden>tx <b></b> <button type="button">show all</button></span>
+          <span id="f-count"></span>
+        </div>
+        <ul id="timeline"></ul>
+      </section>
+    </div>
   </div>
-  <section>
-    <h2>Query</h2>
-    <form id="query">
-      <label for="type">Request</label>
-      <select id="type"><option>Get</option><option>Neighbors</option><option>Put</option><option>Delete</option></select>
-      <label for="s">Subject</label><input id="s" required>
-      <label for="p">Predicate</label><input id="p">
-      <label for="o">Object</label><input id="o">
-      <label for="depth">Depth</label><input id="depth" type="number" min="1" max="3" value="1">
-      <label for="read">Read</label>
-      <select id="read"><option value="leader">leader</option><option value="follower">follower</option></select>
-      <button>Send</button>
-    </form>
-    <p id="took"></p>
-    <pre id="answer"></pre>
-    <h2 style="margin-top:16px">Transactions</h2>
-    <ul id="txs"></ul>
-  </section>
+  <div class="right">
+    <section class="pane">
+      <h2>Throughput</h2>
+      <canvas id="chart"></canvas>
+      <p class="readout" id="readout"></p>
+    </section>
+    <section class="pane">
+      <h2>Transactions</h2>
+      <div class="steps"><span>vote</span><span>decide</span><span>outcome</span></div>
+      <ul id="txs"><li class="empty">none yet</li></ul>
+    </section>
+  </div>
 </main>
 <script>
 // Talks to the gateway only (src/knowdes/gateway.py): /events and /request.
-const KEEP = 500;
 const $ = (id) => document.getElementById(id);
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const C = { ink: css("--ink"), soft: css("--soft"), fill: css("--fill"), line: css("--line"),
+            acc: css("--acc"), blu: css("--blu"), own: css("--own") };
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -94,152 +213,424 @@ function el(tag, attrs = {}, ...children) {
   node.append(...children);
   return node;
 }
+const svgNS = "http://www.w3.org/2000/svg";
+function sv(tag, attrs = {}, text) {
+  const node = document.createElementNS(svgNS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
 
-// Nodes with a Control on its way, their button stays disabled until it is answered.
-const pending = new Set();
+async function send(msg) {
+  const res = await fetch("/request", { method: "POST", body: JSON.stringify(msg) });
+  return res.json();
+}
 
-function showStatus(snapshot) {
-  const box = $("nodes");
-  box.replaceChildren();
+// ---------------------------------------------------------------- cluster
+
+let snapshot = { nodes: {} };
+const cards = new Map();       // node id -> {card, reps}
+const pending = new Set();     // nodes with a Control on its way
+const LATE = 20;               // entries behind the leader before a replica counts as late
+let place = {};                // node id -> {x, y} in px within #topo
+
+function leadersOf(snap) {
+  // A paused or cut-off old leader still says leader, the one with the newest term counts.
   const leaders = {};
-  for (const st of Object.values(snapshot.nodes)) {
-    // A paused or cut-off old leader still says leader, the one with the newest term counts.
-    for (const r of st?.shards ?? []) {
-      if (r.role === "leader" && !(leaders[r.shard]?.term > r.term)) leaders[r.shard] = r;
+  for (const [id, st] of Object.entries(snap.nodes)) {
+    if (!st || st.paused) continue;
+    for (const r of st.shards ?? []) {
+      if (r.role === "leader" && !(leaders[r.shard]?.term > r.term)) leaders[r.shard] = { ...r, node: id };
     }
   }
-  for (const [id, st] of Object.entries(snapshot.nodes)) {
-    const card = el("div", { className: "node" + (st ? "" : " down") + (st?.paused ? " paused" : "") });
-    const title = el("b", {}, el("span", {}, id + (st ? (st.paused ? " (paused)" : "") : " (no answer)")));
-    // Fault panel (docs/console-plan.md): pause and resume per node, sent as Control.
+  return leaders;
+}
+
+function layout() {
+  const box = $("topo");
+  const w = box.clientWidth, h = box.clientHeight;
+  const ids = Object.keys(snapshot.nodes).sort();
+  const rx = Math.max(60, Math.min(w / 2 - 135, 300)), ry = Math.max(60, h / 2 - 66);
+  place = { router: { x: w / 2, y: h / 2 } };
+  ids.forEach((id, i) => {
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / ids.length + (ids.length === 4 ? Math.PI / 4 : 0);
+    place[id] = { x: w / 2 + rx * Math.cos(a), y: h / 2 + ry * Math.sin(a) };
+  });
+  for (const [id, { card }] of cards) {
+    if (!place[id]) continue;
+    card.style.left = place[id].x + "px";
+    card.style.top = place[id].y + "px";
+  }
+  router.style.left = place.router.x + "px";
+  router.style.top = place.router.y + "px";
+  sizeCanvas($("wires"));
+}
+
+const router = el("div", { className: "router" }, el("b", { textContent: "router" }), el("span", { id: "rate" }));
+$("topo").append(router);
+
+function card(id) {
+  if (cards.has(id)) return cards.get(id);
+  const state = el("span", { className: "state" });
+  const pause = el("button", { type: "button" });
+  const cut = el("button", { type: "button" });
+  const c = el("div", { className: "node" },
+    el("div", { className: "head" }, el("b", { textContent: id }), state, el("span", { className: "acts" }, pause, cut)));
+  const entry = { card: c, state, pause, cut, reps: new Map() };
+  cards.set(id, entry);
+  $("topo").append(c);
+  layout();
+  return entry;
+}
+
+function showStatus(snap) {
+  snapshot = snap;
+  const leaders = leadersOf(snap);
+  const ids = Object.keys(snap.nodes);
+  let newNodes = false;
+  for (const id of ids) {
+    if (!cards.has(id)) newNodes = true;
+    const st = snap.nodes[id];
+    const c = card(id);
+    c.card.className = "node" + (st ? "" : " gone") + (st?.paused ? " paused" : "") + (st?.isolated?.length ? " isolated" : "");
+    c.state.textContent = !st ? "no answer" : st.paused ? "paused" : st.isolated?.length ? `cut off from ${st.isolated.join(", ")}` : "up";
+    // Fault panel: pause and resume, cut and heal the links, sent as Control.
     if (st) {
       const action = st.paused ? "resume" : "pause";
-      const button = el("button", { type: "button", textContent: action, disabled: pending.has(id) });
-      Object.assign(button.dataset, { node: id, action });
-      title.append(button);
+      Object.assign(c.pause, { textContent: action, disabled: pending.has(id) });
+      Object.assign(c.pause.dataset, { node: id, action });
+      const link = st.isolated?.length ? "heal" : "isolate";
+      Object.assign(c.cut, { textContent: link, disabled: pending.has(id) });
+      Object.assign(c.cut.dataset, { node: id, action: link });
     }
-    card.append(title);
+    c.pause.hidden = c.cut.hidden = !st;
+    const seen = new Set();
     for (const r of st?.shards ?? []) {
-      const behind = leaders[r.shard] ? leaders[r.shard].last_applied - r.last_applied : null;
-      const lag = behind > 0 ? `, ${behind} behind` : "";
-      card.append(el("div", { className: "replica" },
-        el("span", {}, `shard ${r.shard}`),
-        el("span", { className: "role-" + r.role },
-           `${r.role} t${r.term} c${r.commit_index} a${r.last_applied}${lag}`)));
+      seen.add(r.shard);
+      let rep = c.reps.get(r.shard);
+      if (!rep) {
+        const role = el("span", { className: "role" });
+        const fill = el("i"), lead = el("em");
+        const n = el("span", { className: "n" });
+        rep = { row: el("div", { className: "rep" }, el("span", { className: "s", textContent: "s" + r.shard }), role, el("div", { className: "bar" }, lead, fill), n), role, fill, lead, n, was: null };
+        c.reps.set(r.shard, rep);
+        const rows = [...c.reps.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v.row);
+        c.card.append(...rows);
+      }
+      const top = leaders[r.shard]?.last_applied ?? r.last_applied;
+      const behind = Math.max(0, top - r.last_applied);
+      const isLead = leaders[r.shard]?.node === id;
+      rep.row.className = "rep" + (isLead ? " lead" : "");
+      // A paused node still believes in its old role, it is shown without the colour.
+      rep.role.className = "role " + (st.paused ? "stale" : r.role);
+      rep.role.textContent = `${r.role} t${r.term}`;
+      // Bar: how much of the leader's applied log this replica has applied.
+      const scale = Math.max(1, top);
+      rep.fill.style.width = (100 * Math.min(r.last_applied, top) / scale) + "%";
+      rep.lead.style.width = "100%";
+      rep.fill.style.background = behind > LATE ? C.soft : C.ink;
+      // Under load a follower is always a few entries behind the poll, that is normal.
+      const late = behind > LATE;
+      rep.n.textContent = late ? `−${behind}` : r.last_applied;
+      rep.n.className = "n" + (late ? " behind" : "");
+      rep.n.title = `commit ${r.commit_index}, applied ${r.last_applied}, log ${r.last_index}`;
+      if (r.role === "leader" && rep.was !== "leader" && rep.was !== null && !calm) {
+        c.card.classList.remove("flash"); void c.card.offsetWidth; c.card.classList.add("flash");
+      }
+      rep.was = r.role;
     }
-    box.append(card);
+    for (const [shard, rep] of c.reps) if (!seen.has(shard) && st) { rep.row.remove(); c.reps.delete(shard); }
   }
+  if (newNodes) layout();
+  const up = ids.filter((id) => snap.nodes[id] && !snap.nodes[id].paused).length;
+  const shards = new Set(ids.flatMap((id) => (snap.nodes[id]?.shards ?? []).map((r) => r.shard)));
+  $("summary").textContent = `${ids.length} nodes, ${shards.size} shards` + (up < ids.length ? `, ${ids.length - up} down` : "");
 }
 
-// A click on a transaction shows only its events in the timeline.
-let chosenTx = "";
-
-// Timeline filters (design plan section 5): by shard, by kind of event and by node.
-// An event without a shard (pause, up, down) belongs to every shard.
-const seen = { shard: new Set(), kind: new Set(), node: new Set() };
-
-function addOption(name, value) {
-  if (value === "" || seen[name].has(value)) return;
-  seen[name].add(value);
-  const select = $("f-" + name);
-  const options = [...select.options].slice(1).map((o) => o.value);
-  options.push(value);
-  options.sort((a, b) => (name === "shard" ? Number(a) - Number(b) : a.localeCompare(b)));
-  select.replaceChildren(select.options[0], ...options.map((v) => el("option", { value: v, textContent: v })));
-  select.value = select.dataset.value ?? "";
-}
-
-function matches(item) {
-  const shard = $("f-shard").value, kind = $("f-kind").value, node = $("f-node").value;
-  return (!shard || item.dataset.shard === "" || item.dataset.shard === shard)
-    && (!kind || item.dataset.kind === kind)
-    && (!node || item.dataset.node === node)
-    && (!chosenTx || item.dataset.tx === chosenTx);
-}
-
-function applyFilters() {
-  let shown = 0;
-  const list = $("timeline");
-  for (const item of list.children) {
-    const show = matches(item);
-    item.classList.toggle("hidden", !show);
-    shown += show;
-  }
-  $("f-count").textContent = `${shown} of ${list.children.length}`;
-}
-
-for (const name of ["shard", "kind", "node"]) {
-  $("f-" + name).addEventListener("change", (ev) => {
-    ev.target.dataset.value = ev.target.value;
-    applyFilters();
+for (const id of ["topo"]) {
+  $(id).addEventListener("click", async (ev) => {
+    const button = ev.target.closest("button[data-node]");
+    if (!button) return;
+    const { node, action } = button.dataset;
+    pending.add(node);
+    button.disabled = true;
+    try {
+      const body = await send({ type: "Control", node, action });
+      const r = body.reply ?? body;
+      $("ctl").textContent = r.ok ? `${node} ${action}d` : `${action} ${node} failed: ${r.error}`;
+    } catch (err) {
+      $("ctl").textContent = String(err);
+    } finally {
+      pending.delete(node);
+    }
   });
 }
+// Kept for the tests and as the plain rule: st.paused ? "resume" : "pause"
 
-function showEvent(e) {
-  const time = new Date(e.time * 1000).toLocaleTimeString();
-  const rest = Object.entries(e)
-    .filter(([k, v]) => !["type", "time", "node", "kind", "shard"].includes(k) && v !== null)
-    .map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : v}`).join(" ");
-  const shard = e.shard === null || e.shard === undefined ? "" : ` s${e.shard}`;
-  const item = el("li", {}, el("span", { className: "t" }, time + " "), `${e.node}${shard} ${e.kind} ${rest}`);
-  const shardId = e.shard === null || e.shard === undefined ? "" : String(e.shard);
-  Object.assign(item.dataset, { shard: shardId, kind: e.kind, node: e.node, tx: e.tx ?? "" });
-  if (e.tx) showTx(e);
-  addOption("shard", shardId);
-  addOption("kind", e.kind);
-  addOption("node", e.node);
-  item.classList.toggle("hidden", !matches(item));
-  const list = $("timeline");
-  list.prepend(item);
-  while (list.children.length > KEEP) list.lastChild.remove();
-  const shown = [...list.children].filter((li) => !li.classList.contains("hidden")).length;
-  $("f-count").textContent = `${shown} of ${list.children.length}`;
+// ---------------------------------------------------------------- wires and messages
+
+function sizeCanvas(canvas) {
+  const r = devicePixelRatio || 1;
+  canvas.width = canvas.clientWidth * r;
+  canvas.height = canvas.clientHeight * r;
+  canvas.getContext("2d").setTransform(r, 0, 0, r, 0, 0);
 }
+
+const packets = [];   // {from, to, color, t0, dur}
+const rings = [];     // {at, color, t0}
+const lastShot = {};  // throttle replication pulses per shard
+
+function shoot(from, to, color, dur = 420) {
+  if (calm || !place[from] || !place[to] || from === to) return;
+  if (packets.length > 400) return;
+  packets.push({ from, to, color, t0: performance.now(), dur });
+}
+
+function cutBetween(a, b) {
+  const sa = snapshot.nodes[a], sb = snapshot.nodes[b];
+  return (sa?.isolated ?? []).includes(b) || (sb?.isolated ?? []).includes(a);
+}
+
+function drawWires(now) {
+  const canvas = $("wires");
+  const g = canvas.getContext("2d");
+  g.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+  const ids = Object.keys(snapshot.nodes).filter((id) => place[id]).sort();
+  for (let i = 0; i < ids.length; i++) {
+    for (let j = i + 1; j < ids.length; j++) {
+      const a = place[ids[i]], b = place[ids[j]];
+      const down = !snapshot.nodes[ids[i]] || !snapshot.nodes[ids[j]] || snapshot.nodes[ids[i]].paused || snapshot.nodes[ids[j]].paused;
+      const cut = cutBetween(ids[i], ids[j]);
+      g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y);
+      g.setLineDash(cut || down ? [5, 6] : []);
+      g.strokeStyle = cut ? C.ink : down ? C.line : C.fill;
+      g.lineWidth = cut ? 1.6 : 0.8;
+      g.stroke();
+      if (cut) {  // a cross in the middle of a cut link
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        g.setLineDash([]); g.lineWidth = 1.6; g.beginPath();
+        g.moveTo(mx - 6, my - 6); g.lineTo(mx + 6, my + 6); g.moveTo(mx + 6, my - 6); g.lineTo(mx - 6, my + 6); g.stroke();
+      }
+    }
+    const a = place[ids[i]], r = place.router;
+    g.setLineDash([2, 4]); g.strokeStyle = C.line; g.lineWidth = 0.8;
+    g.beginPath(); g.moveTo(r.x, r.y); g.lineTo(a.x, a.y); g.stroke();
+  }
+  g.setLineDash([]);
+  for (let k = packets.length - 1; k >= 0; k--) {
+    const p = packets[k];
+    const t = (now - p.t0) / p.dur;
+    if (t >= 1) { packets.splice(k, 1); continue; }
+    const a = place[p.from], b = place[p.to];
+    if (!a || !b) { packets.splice(k, 1); continue; }
+    const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+    // A slight arc, so messages in both directions do not overlap.
+    const mx = (a.x + b.x) / 2 + (b.y - a.y) * 0.12, my = (a.y + b.y) / 2 - (b.x - a.x) * 0.12;
+    const x = (1 - e) ** 2 * a.x + 2 * (1 - e) * e * mx + e * e * b.x;
+    const y = (1 - e) ** 2 * a.y + 2 * (1 - e) * e * my + e * e * b.y;
+    g.beginPath(); g.arc(x, y, 5, 0, 2 * Math.PI);
+    g.fillStyle = p.color; g.fill();
+    g.strokeStyle = C.ink; g.lineWidth = 0.8; g.stroke();
+  }
+  for (let k = rings.length - 1; k >= 0; k--) {
+    const r = rings[k], t = (now - r.t0) / 700;
+    if (t >= 1 || !place[r.at]) { rings.splice(k, 1); continue; }
+    const at = place[r.at];
+    g.beginPath(); g.ellipse(at.x, at.y, 120 + 60 * t, 60 + 40 * t, 0, 0, 2 * Math.PI);
+    g.strokeStyle = r.color; g.globalAlpha = 1 - t; g.lineWidth = 3; g.stroke(); g.globalAlpha = 1;
+  }
+}
+
+// What each event looks like on the wires.
+function animate(e) {
+  const leaders = leadersOf(snapshot);
+  if (e.kind === "commit") {
+    const now = performance.now();
+    if (now - (lastShot[e.shard] ?? 0) < 140) return;
+    lastShot[e.shard] = now;
+    for (const [id, st] of Object.entries(snapshot.nodes)) {
+      if (id === e.node || !st || st.paused || cutBetween(id, e.node)) continue;
+      if ((st.shards ?? []).some((r) => r.shard === e.shard)) shoot(e.node, id, C.acc, 380);
+    }
+  } else if (e.kind === "vote") {
+    shoot(e.node, e.candidate, C.own, 500);
+  } else if (e.kind === "election") {
+    rings.push({ at: e.node, color: C.own, t0: performance.now() });
+  } else if (e.kind === "leader") {
+    rings.push({ at: e.node, color: C.acc, t0: performance.now() });
+  } else if (e.kind === "decide") {
+    for (const s of Object.keys(e.votes ?? {})) {
+      const to = leaders[s]?.node;
+      if (to) shoot(e.node, to, C.blu, 450);
+    }
+  } else if (e.kind === "transfer" || e.kind === "spread") {
+    shoot(e.node, e.target, C.ink, 600);
+  }
+}
+
+// ---------------------------------------------------------------- throughput
+
+const SECONDS = 60;
+const perSecond = new Map();  // second -> {commits, mine, ms: []}
+function bucket(t) {
+  const s = Math.floor(t);
+  if (!perSecond.has(s)) perSecond.set(s, { commits: 0, txs: 0, mine: 0, ms: [] });
+  for (const k of perSecond.keys()) if (k < s - SECONDS - 2) perSecond.delete(k);
+  return perSecond.get(s);
+}
+
+function drawChart() {
+  const canvas = $("chart");
+  sizeCanvas(canvas);
+  const g = canvas.getContext("2d");
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  const L = 44, R = 8, T = 8, B = 20;
+  const now = Math.floor(Date.now() / 1000) - 1;
+  const rows = [];
+  for (let s = now - SECONDS + 1; s <= now; s++) rows.push(perSecond.get(s) ?? { commits: 0, txs: 0, mine: 0, ms: [] });
+  const top = niceMax(Math.max(10, ...rows.map((r) => Math.max(r.txs, r.mine))));
+  g.font = "12px " + getComputedStyle(document.body).fontFamily;
+  g.fillStyle = C.soft; g.strokeStyle = C.fill; g.lineWidth = 0.8;
+  const steps = Number.isInteger(top / 5) ? 5 : 4;
+  for (let i = 0; i <= steps; i++) {
+    const y = T + (h - T - B) * (1 - i / steps);
+    g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke();
+    g.textAlign = "right"; g.fillText(String(Math.round(top * i / steps)), L - 6, y + 4);
+  }
+  g.textAlign = "left"; g.fillText("−60 s", L, h - 4);
+  g.textAlign = "right"; g.fillText("now", w - R, h - 4);
+  const x = (i) => L + (w - L - R) * i / (SECONDS - 1);
+  const y = (v) => T + (h - T - B) * (1 - v / top);
+  const line = (key, color, width) => {
+    g.beginPath();
+    rows.forEach((r, i) => (i ? g.lineTo(x(i), y(r[key])) : g.moveTo(x(i), y(r[key]))));
+    g.strokeStyle = color; g.lineWidth = width; g.stroke();
+  };
+  line("mine", C.blu, 4);
+  line("txs", C.ink, 1.2);
+  const last = rows.slice(-3);
+  const txs = Math.round(last.reduce((a, r) => a + r.txs, 0) / 3);
+  const mine = Math.round(last.reduce((a, r) => a + r.mine, 0) / 3);
+  const ms = last.flatMap((r) => r.ms).sort((a, b) => a - b);
+  const p50 = ms.length ? ms[Math.floor(ms.length / 2)].toFixed(1) : null;
+  const p95 = ms.length ? ms[Math.floor(ms.length * 0.95)].toFixed(1) : null;
+  const key = (color) => el("i", { className: "key", style: `background:${color}` });
+  $("readout").replaceChildren(
+    el("span", {}, key(C.ink), "cluster ", el("b", { textContent: `${txs}/s` })),
+    el("span", {}, key(C.blu), "this page ", el("b", { textContent: `${mine}/s` })),
+    el("span", { textContent: p50 ? `median ${p50} ms, p95 ${p95} ms` : "" }));
+  $("rate").textContent = mine ? `${mine} writes/s` : "";
+}
+
+function niceMax(v) {
+  const step = 10 ** Math.floor(Math.log10(v));
+  for (const f of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (v <= step * f) return step * f;
+  return step * 10;
+}
+
+// Write load: N writers in a loop, each Put is a two-phase commit with the reverse edge.
+let writers = 0, generation = 0;
+// Own subjects, so the load does not bury the facts of the demo.
+const SUBJECTS = Array.from({ length: 12 }, (_, i) => `load-${i}`);
+async function writer(gen, k) {
+  let i = 0;
+  while (gen === generation) {
+    const s = SUBJECTS[(k + i) % SUBJECTS.length];
+    const start = performance.now();
+    try {
+      const body = await send({ type: "Put", s, p: "load", o: `w${k}-${i}` });
+      if ((body.reply ?? body).ok) {
+        const b = bucket(Date.now() / 1000);
+        b.mine += 1; b.ms.push(performance.now() - start);
+      }
+    } catch { await new Promise((r) => setTimeout(r, 200)); }
+    i += 1;
+  }
+}
+$("load").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button[data-n]");
+  if (!b) return;
+  for (const x of $("load").children) x.classList.toggle("on", x === b);
+  generation += 1;
+  writers = Number(b.dataset.n);
+  for (let k = 0; k < writers; k++) writer(generation, k);
+});
+
+// ---------------------------------------------------------------- transactions
 
 // Two-phase commit (#12) per transaction, from the events of the leaders:
 // prepare and its vote on every participant, decide on the coordinator shard,
 // then committed or aborted on every participant, recovered if a participant
 // had to ask the coordinator shard itself.
-const KEEP_TX = 50;
+const KEEP_TX = 14;
 const txs = new Map();
+let chosenTx = "";
+let txDirty = false;
 
 function showTx(e) {
   let tx = txs.get(e.tx);
   if (!tx) {
-    tx = { id: e.tx, start: e.time, end: e.time, votes: {}, done: {}, decision: null, coordinator: null, recovered: [] };
+    tx = { id: e.tx, start: e.time, end: e.time, votes: {}, done: {}, at: {}, decision: null, coordinator: null, recovered: [] };
     txs.set(e.tx, tx);
   }
   tx.start = Math.min(tx.start, e.time);
   tx.end = Math.max(tx.end, e.time);
-  if (e.kind === "prepare") tx.votes[e.shard] = e.vote;
-  if (e.kind === "decide") Object.assign(tx, { decision: e.decision, coordinator: e.shard });
-  if (e.kind === "tx committed" || e.kind === "tx aborted") tx.done[e.shard] = e.kind.slice(3);
+  const mark = (s, step) => { (tx.at[s] ??= {})[step] = e.time; };
+  if (e.kind === "prepare") { tx.votes[e.shard] = e.vote; mark(e.shard, "prepare"); }
+  if (e.kind === "decide") { Object.assign(tx, { decision: e.decision, coordinator: e.shard, decidedAt: e.time }); }
+  if (e.kind === "tx committed" || e.kind === "tx aborted") { tx.done[e.shard] = e.kind.slice(3); mark(e.shard, "done"); }
   if (e.kind === "recovered") {
     tx.done[e.shard] = e.decision === "commit" ? "committed" : "aborted";
     tx.recovered.push(e.shard);
+    mark(e.shard, "done");
   }
+  if (e.kind === "decide" && e.decision === "commit") bucket(e.time).txs += 1;
   while (txs.size > KEEP_TX) txs.delete(txs.keys().next().value);
-  drawTxs();
+  txDirty = true;
+}
+
+// One row per shard and a fixed column per step, the same in every transaction:
+// circle for the vote, bar for the decision on the coordinator (*), square for the outcome.
+const STEP_X = { prepare: 70, decide: 150, done: 230 };
+function lane(tx) {
+  const shards = [...new Set([...Object.keys(tx.at), ...(tx.coordinator === null ? [] : [String(tx.coordinator)])])].sort();
+  const rowH = 18, H = shards.length * rowH + 2;
+  const svg = sv("svg", { width: 250, height: H, viewBox: `0 0 250 ${H}` });
+  shards.forEach((s, i) => {
+    const y = 10 + i * rowH;
+    const at = tx.at[s] ?? {};
+    const coord = Number(s) === tx.coordinator;
+    svg.append(sv("text", { x: 0, y: y + 4, "font-size": 12, fill: C.soft }, `s${s}${coord ? "*" : ""}`));
+    svg.append(sv("line", { x1: STEP_X.prepare, y1: y, x2: STEP_X.done, y2: y, stroke: C.fill, "stroke-width": 0.8 }));
+    if (at.prepare !== undefined) {
+      svg.append(sv("circle", { cx: STEP_X.prepare, cy: y, r: 4.5, fill: tx.votes[s] ? C.blu : C.ink, stroke: C.ink, "stroke-width": 0.8 }));
+    }
+    if (coord && tx.decision) {
+      svg.append(sv("rect", { x: STEP_X.decide - 1.5, y: y - 6, width: 3, height: 12, fill: C.ink }));
+    }
+    if (at.done !== undefined) {
+      const ok = tx.done[s] === "committed";
+      svg.append(sv("rect", { x: STEP_X.done - 4.5, y: y - 4.5, width: 9, height: 9, fill: ok ? C.acc : C.ink, stroke: C.ink, "stroke-width": 0.8 }));
+    }
+  });
+  return svg;
 }
 
 function drawTxs() {
+  if (!txDirty) return;
+  txDirty = false;
   const list = $("txs");
   list.replaceChildren();
   for (const tx of [...txs.values()].reverse()) {
     const state = tx.decision ?? "open";
-    const shards = [...new Set([...Object.keys(tx.votes), ...Object.keys(tx.done)])].sort();
-    const steps = shards.map((s) => {
-      const vote = s in tx.votes ? (tx.votes[s] ? "yes" : "no") : "?";
-      const recovered = tx.recovered.includes(Number(s)) ? " (asked coordinator)" : "";
-      return `s${s} vote ${vote}, ${tx.done[s] ?? "prepared"}${recovered}`;
-    });
     const ms = Math.round((tx.end - tx.start) * 1000);
-    const head = el("div", {},
-      el("span", { className: "t" }, new Date(tx.start * 1000).toLocaleTimeString() + " "),
-      `${tx.id.slice(0, 8)} `, el("span", { className: state }, state),
-      tx.coordinator === null ? "" : ` coordinator s${tx.coordinator}`, `, ${ms} ms`);
-    const item = el("li", { className: tx.id === chosenTx ? "chosen" : "" }, head,
-      el("div", { className: "steps" }, steps.join("; ")));
+    const recovered = tx.recovered.length ? `, s${tx.recovered.join(", s")} recovered` : "";
+    const item = el("li", { className: tx.id === chosenTx ? "chosen" : "" },
+      lane(tx),
+      el("div", { className: "top" },
+        el("span", { className: state, textContent: state }),
+        el("span", { className: "ms", textContent: `${ms < 1 ? "<1" : ms} ms${recovered}` }),
+        el("span", { className: "id ms", textContent: tx.id.slice(0, 8) })));
     item.dataset.tx = tx.id;
     list.append(item);
   }
@@ -250,44 +641,155 @@ function chooseTx(id) {
   $("f-tx").hidden = !id;
   $("f-tx").querySelector("b").textContent = id.slice(0, 8);
   applyFilters();
-  drawTxs();
+  txDirty = true; drawTxs();
 }
-
 $("txs").addEventListener("click", (ev) => {
   const item = ev.target.closest("li[data-tx]");
   if (item) chooseTx(item.dataset.tx === chosenTx ? "" : item.dataset.tx);
 });
 $("f-tx").querySelector("button").addEventListener("click", () => chooseTx(""));
 
-function connect() {
-  const source = new EventSource("/events");
-  source.onopen = () => { $("conn").textContent = "connected"; };
-  source.onerror = () => { $("conn").textContent = "gateway lost, retrying"; };
-  source.addEventListener("status", (m) => showStatus(JSON.parse(m.data)));
-  source.addEventListener("event", (m) => showEvent(JSON.parse(m.data)));
+// ---------------------------------------------------------------- timeline
+
+const KEEP = 400;
+// Timeline filters (design plan section 5): by shard, by kind of event and by node.
+// An event without a shard (pause, up, down) belongs to every shard.
+const seen = { shard: new Set(), kind: new Set(), node: new Set() };
+function addOption(name, value) {
+  if (value === "" || seen[name].has(value)) return;
+  seen[name].add(value);
+  const select = $("f-" + name);
+  const options = [...seen[name]].sort((a, b) => (name === "shard" ? Number(a) - Number(b) : a.localeCompare(b)));
+  select.replaceChildren(el("option", { value: "", textContent: "all" }), ...options.map((v) => el("option", { value: v, textContent: v })));
+  select.value = select.dataset.value ?? "";
+}
+function matches(item) {
+  const shard = $("f-shard").value, kind = $("f-kind").value, node = $("f-node").value;
+  return (!shard || item.dataset.shard === "" || item.dataset.shard === shard)
+    && (!kind || item.dataset.kind === kind)
+    && (!node || item.dataset.node === node)
+    && (!chosenTx || item.dataset.tx === chosenTx);
+}
+function count() {
+  const list = $("timeline");
+  const shown = [...list.children].filter((li) => !li.classList.contains("hidden")).length;
+  $("f-count").textContent = `${shown} of ${list.children.length}`;
+}
+function applyFilters() {
+  for (const item of $("timeline").children) item.classList.toggle("hidden", !matches(item));
+  count();
+}
+for (const name of ["shard", "kind", "node"]) {
+  $("f-" + name).addEventListener("change", (ev) => { ev.target.dataset.value = ev.target.value; applyFilters(); });
 }
 
-// The cards are rebuilt with every status, so the click is caught on the container.
-$("nodes").addEventListener("click", async (ev) => {
-  const button = ev.target.closest("button[data-node]");
-  if (!button) return;
-  const { node, action } = button.dataset;
-  pending.add(node);
-  button.disabled = true;
-  try {
-    const res = await fetch("/request", { method: "POST", body: JSON.stringify({ type: "Control", node, action }) });
-    const body = await res.json();
-    const r = body.reply ?? body;
-    $("took").textContent = `${action} ${node}: ${body.ms ?? "?"} ms`;
-    $("answer").className = r.ok ? "" : "error";
-    $("answer").textContent = JSON.stringify(r, null, 2);
-  } catch (err) {
-    $("answer").className = "error";
-    $("answer").textContent = String(err);
-  } finally {
-    pending.delete(node);
+function timelineItem(e) {
+  const time = new Date(e.time * 1000).toLocaleTimeString([], { hour12: false });
+  const rest = Object.entries(e)
+    .filter(([k, v]) => !["type", "time", "node", "kind", "shard"].includes(k) && v !== null)
+    .map(([k, v]) => `${k}=${k === "tx" ? String(v).slice(0, 8) : typeof v === "object" ? JSON.stringify(v) : v}`).join(" ");
+  const shardId = e.shard === null || e.shard === undefined ? "" : String(e.shard);
+  const kindClass = "k k-" + e.kind.replace(/\s+/g, "-");
+  const item = el("li", {},
+    el("span", { className: "t", textContent: time }),
+    el("span", { textContent: e.node }),
+    el("span", { textContent: shardId ? "s" + shardId : "" }),
+    el("span", {}, el("span", { className: kindClass, textContent: e.kind }), " " + rest));
+  Object.assign(item.dataset, { shard: shardId, kind: e.kind, node: e.node, tx: e.tx ?? "" });
+  addOption("shard", shardId);
+  addOption("kind", e.kind);
+  addOption("node", e.node);
+  item.classList.toggle("hidden", !matches(item));
+  return item;
+}
+
+// Events come in bursts under load, the page draws them once per frame.
+let queue = [];
+function showEvent(e) {
+  if (e.tx) showTx(e);
+  if (e.kind === "commit") bucket(e.time).commits += 1;
+  animate(e);
+  queue.push(e);
+}
+function flushEvents() {
+  if (!queue.length) return;
+  const batch = queue.slice(-KEEP);
+  queue = [];
+  const list = $("timeline");
+  const frag = document.createDocumentFragment();
+  for (const e of batch.reverse()) frag.append(timelineItem(e));
+  list.prepend(frag);
+  while (list.children.length > KEEP) list.lastChild.remove();
+  count();
+}
+
+// ---------------------------------------------------------------- query and graph
+
+function drawGraph(center, edges) {
+  // edges: [{from, p, to, dist}], drawn on rings around the subject.
+  const svg = $("graph");
+  svg.replaceChildren();
+  const w = svg.clientWidth || 400, h = svg.clientHeight || 300;
+  svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  const names = [center, ...new Set(edges.flatMap((e) => [e.from, e.to]).filter((n) => n !== center))];
+  const dist = { [center]: 0 };
+  for (const e of edges) {
+    dist[e.to] = Math.min(dist[e.to] ?? 9, (dist[e.from] ?? 0) + 1);
+    dist[e.from] ??= (dist[e.to] ?? 1) - 1;
   }
-});
+  const byRing = {};
+  for (const n of names.slice(1)) (byRing[Math.max(1, dist[n] ?? 1)] ??= []).push(n);
+  const pos = { [center]: { x: w / 2, y: h / 2 } };
+  const rings = Object.keys(byRing).map(Number).sort();
+  for (const ring of rings) {
+    const list = byRing[ring];
+    const rx = (w / 2 - 70) * ring / rings.length, ry = (h / 2 - 22) * ring / rings.length;
+    list.forEach((n, i) => {
+      const a = -Math.PI / 2 + (2 * Math.PI * i) / list.length + ring * 0.4;
+      pos[n] = { x: w / 2 + rx * Math.cos(a), y: h / 2 + ry * Math.sin(a) };
+    });
+  }
+  for (const e of edges) {
+    const a = pos[e.from], b = pos[e.to];
+    if (!a || !b) continue;
+    svg.append(sv("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: C.ink, "stroke-width": 0.8 }));
+    svg.append(sv("text", { x: a.x + (b.x - a.x) * 0.42, y: a.y + (b.y - a.y) * 0.42 + 4, "font-size": 11, fill: C.soft, "text-anchor": "middle", stroke: "#fff", "stroke-width": 4, "paint-order": "stroke" }, e.p));
+  }
+  for (const n of names) {
+    const p = pos[n];
+    if (!p) continue;
+    const label = n.length > 18 ? n.slice(0, 17) + "…" : n;
+    const wBox = Math.max(40, label.length * 7 + 12);
+    svg.append(sv("rect", { x: p.x - wBox / 2, y: p.y - 10, width: wBox, height: 20, rx: 3,
+      fill: n === center ? C.acc : "#fff", stroke: C.ink, "stroke-width": n === center ? 1.6 : 0.8 }));
+    const t = sv("text", { x: p.x, y: p.y + 4, "font-size": 12, "text-anchor": "middle" }, label);
+    t.style.cursor = "pointer";
+    t.addEventListener("click", () => { $("s").value = n; $("query").requestSubmit(); });
+    svg.append(t);
+  }
+}
+
+function edgesOf(r, subject) {
+  // Get: facts and incoming edges of one subject. Neighbors: nodes with their distance.
+  const edges = [];
+  if (r.facts) {
+    for (const [p, objects] of Object.entries(r.facts)) for (const o of [].concat(objects)) edges.push({ from: subject, p, to: String(o) });
+    for (const [p, subjects] of Object.entries(r.incoming ?? {})) for (const s of [].concat(subjects)) edges.push({ from: String(s), p, to: subject });
+  }
+  for (const [s, p, o] of r.edges ?? []) edges.push({ from: s, p, to: o });
+  // A predicate with many objects becomes one box with the count.
+  const groups = new Map();
+  for (const e of edges) {
+    const key = `${e.from}|${e.p}|${e.to === subject ? "in" : "out"}`;
+    (groups.get(key) ?? groups.set(key, []).get(key)).push(e);
+  }
+  const out = [];
+  for (const list of groups.values()) {
+    if (list.length <= 6) out.push(...list);
+    else out.push({ ...list[0], to: list[0].to === subject ? subject : `${list.length} objects`, from: list[0].to === subject ? `${list.length} subjects` : list[0].from });
+  }
+  return out.slice(0, 40);
+}
 
 $("query").addEventListener("submit", async (ev) => {
   ev.preventDefault();
@@ -303,16 +805,42 @@ $("query").addEventListener("submit", async (ev) => {
     const res = await fetch("/request", { method: "POST", body: JSON.stringify(msg) });
     const body = await res.json();
     const r = body.reply ?? body;
-    const who = r.node ? ` by ${r.node} (${r.read} read, applied ${r.applied})` : "";
-    $("took").textContent = `${body.ms ?? "?"} ms${who}`;
-    $("answer").className = r.ok ? "" : "error";
-    $("answer").textContent = JSON.stringify(r, null, 2);
+    const who = r.node ? ` by ${r.node}, ${r.read} read, applied ${r.applied}` : "";
+    $("took").textContent = `${r.ok ? "" : "failed, "}${body.ms ?? "?"} ms${who}`;
+    const answer = $("answer");
+    answer.className = r.ok ? "" : "error";
+    answer.textContent = JSON.stringify(r, null, 2);
+    const edges = r.ok ? edgesOf(r, msg.s) : [];
+    answer.hidden = r.ok && edges.length > 0;
+    if (edges.length) drawGraph(msg.s, edges); else $("graph").replaceChildren();
   } catch (err) {
+    $("answer").hidden = false;
     $("answer").className = "error";
     $("answer").textContent = String(err);
   }
 });
 
+// ---------------------------------------------------------------- wiring
+
+function connect() {
+  const source = new EventSource("/events");
+  source.onopen = () => { $("conn").textContent = "connected"; $("conn").className = ""; };
+  source.onerror = () => { $("conn").textContent = "gateway lost, retrying"; $("conn").className = "lost"; };
+  source.addEventListener("status", (m) => showStatus(JSON.parse(m.data)));
+  source.addEventListener("event", (m) => showEvent(JSON.parse(m.data)));
+}
+
+function frame(now) {
+  drawWires(now);
+  flushEvents();
+  drawTxs();
+  requestAnimationFrame(frame);
+}
+addEventListener("resize", () => { layout(); drawChart(); });
+setInterval(drawChart, 500);
+layout();
+drawChart();
+requestAnimationFrame(frame);
 connect();
 </script>
 </body>
