@@ -269,8 +269,14 @@ async def test_values_come_from_every_node_and_skip_a_paused_one(tmp_path):
     async with setup(tmp_path) as (cluster, gateway):
         await post(gateway, {"type": "Put", "s": "CSM13001", "p": "teacher", "o": "tiina"})
         await post(gateway, {"type": "Control", "node": "n1", "action": "pause"})
-        reply = (await post(gateway, {"type": "Values"}))["reply"]
-        assert reply["ok"], reply
+        # Followers apply a write with the next heartbeat, so wait until one shows it.
+        async with asyncio.timeout(5):
+            while True:
+                reply = (await post(gateway, {"type": "Values"}))["reply"]
+                assert reply["ok"], reply
+                if "CSM13001" in reply["values"]["s"]:
+                    break
+                await asyncio.sleep(0.1)
         assert "CSM13001" in reply["values"]["s"]
         assert reply["values"]["p"] == ["teacher"]
         assert "tiina" in reply["values"]["o"]
