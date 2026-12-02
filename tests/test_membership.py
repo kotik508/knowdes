@@ -65,6 +65,25 @@ async def test_learner_joins_and_counts_for_the_majority():
         await net.stop()
 
 
+async def test_removed_replica_does_not_depose_the_leader():
+    # On the course machines a removed node kept starting elections with newer
+    # terms and the leaders of its old shards stepped down several times a second.
+    net = Network(ids=("a", "b", "c", "d"))
+    net.start()
+    try:
+        leader = await net.wait_for_leader()
+        gone = next(i for i in "abcd" if i != leader.id)
+        assert await leader.remove_replica(gone, {})
+        # The leader no longer sends to it, so the removed replica only times out.
+        await until(lambda: asyncio.sleep(0, net.groups[gone].term > leader.term + 2))
+        term = leader.term
+        await asyncio.sleep(1.0)
+        assert leader.is_leader() and leader.term == term
+        await leader.propose({"op": "put", "s": "x", "p": "p", "o": "o"})
+    finally:
+        await net.stop()
+
+
 async def test_node_joins_a_running_cluster(tmp_path):
     cluster = LocalCluster(data_dir=tmp_path, spare=("n4",))
     cluster.start()

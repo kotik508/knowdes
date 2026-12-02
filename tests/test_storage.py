@@ -64,3 +64,10 @@ def test_group_restores_term_vote_and_log(tmp_path):
     assert again.log[1:] == [entry(2, 1)]
     # The vote of term 2 is spent, also after the restart.
     assert not again.on_request_vote({**ask, "candidate": "c"})["granted"]
+
+
+def test_database_does_not_sync_the_disk_on_every_commit(tmp_path):
+    # A sync per commit stalled the nodes on the course machines for seconds.
+    db = open_database(tmp_path / "n1.db")
+    assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    assert db.execute("PRAGMA synchronous").fetchone()[0] == 1

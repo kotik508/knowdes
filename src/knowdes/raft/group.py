@@ -41,6 +41,10 @@ COMMIT_TIMEOUT = 1.0
 CATCH_UP_TIMEOUT = 5.0
 # How often the timer loop looks at the election deadline.
 TICK = 0.01
+# Most facts in one AppendEntries. A replica that missed thousands of entries (a new
+# node, or one that was down for long) gets them over several heartbeats, as one
+# message with the whole log took longer than a node waits for an answer.
+MAX_APPEND_FACTS = 1000
 
 
 class Role(enum.StrEnum):
@@ -95,6 +99,8 @@ class RaftGroup:
         self.role = Role.FOLLOWER
         self.leader: str | None = None
         self.deadline = 0.0
+        # When this replica last heard from the leader of the current term.
+        self.heard = 0.0
         self.reset_election_timer()
         self.commit_index = 0
         self.last_applied = 0
@@ -290,7 +296,7 @@ class RaftGroup:
 
     # Election, section 3.4.
 
-    async def run_election(self) -> None:
+    async def run_election(self, transfer: bool = False) -> None:
         self.become_candidate()
         term = self.term
         request = {
@@ -300,6 +306,7 @@ class RaftGroup:
             "candidate": self.id,
             "last_index": self.last_index,
             "last_term": self.last_term,
+            "transfer": transfer,
         }
         replies = await asyncio.gather(*(self.send(p, request) for p in self.peers))
         votes = 1
@@ -334,7 +341,7 @@ class RaftGroup:
             "leader": self.id,
             "prev_index": prev,
             "prev_term": self.log[prev]["term"],
-            "entries": self.log[prev + 1 :],
+            "entries": self._entries_from(prev + 1),
             "leader_commit": self.commit_index,
         }
         reply = await self.send(peer, request)
@@ -358,6 +365,17 @@ class RaftGroup:
         if self.next_index[peer] < prev:
             return await self._replicate(peer)
         return True
+
+    def _entries_from(self, start: int) -> list[Message]:
+        """The entries from start on, at most MAX_APPEND_FACTS facts but at least one entry."""
+        end, facts = start, 0
+        while end <= self.last_index:
+            command = self.log[end]["command"] or {}
+            facts += 1 + len(command.get("facts") or ())
+            if facts > MAX_APPEND_FACTS and end > start:
+                break
+            end += 1
+        return self.log[start:end]
 
     def _advance_commit(self) -> None:
         for index in range(self.last_index, self.commit_index, -1):
@@ -483,12 +501,24 @@ class RaftGroup:
         if m["term"] != self.term or self.role is Role.LEADER or self.paused:
             return {**reply, "ok": False}
         self.event("timeout now", leader=m["leader"])
-        self._spawn(self.run_election())
+        self._spawn(self.run_election(transfer=True))
         return {**reply, "ok": True}
 
     # Handlers for messages from the other replicas.
 
+    def leader_alive(self) -> bool:
+        """Whether this replica leads or heard from a leader within the shortest timeout."""
+        if self.role is Role.LEADER:
+            return True
+        return self.leader is not None and time.monotonic() - self.heard < ELECTION_TIMEOUT[0]
+
     def on_request_vote(self, m: Message) -> Message:
+        # A replica that was removed from the shard hears no heartbeats any more and
+        # keeps starting elections with ever newer terms. While the leader is alive
+        # such a request is ignored, without taking its term (Raft thesis, 4.2.3). A
+        # leadership transfer is meant to replace a live leader and still counts.
+        if m["term"] > self.term and not m.get("transfer") and self.leader_alive():
+            return {"type": "VoteReply", "shard": self.shard, "term": self.term, "granted": False}
         self.observe_term(m["term"])
         log_ok = (m["last_term"], m["last_index"]) >= (self.last_term, self.last_index)
         granted = m["term"] == self.term and self.voted_for in (None, m["candidate"]) and log_ok
@@ -505,6 +535,7 @@ class RaftGroup:
             return {"type": "AppendReply", "shard": self.shard, "term": self.term, "success": False}
         # Same term: there is exactly one leader, so a candidate gives up.
         self.become_follower(m["leader"])
+        self.heard = time.monotonic()
         reply = {"type": "AppendReply", "shard": self.shard, "term": self.term}
         prev = m["prev_index"]
         if prev > self.last_index:

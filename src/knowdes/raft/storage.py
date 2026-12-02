@@ -38,8 +38,13 @@ def open_database(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, isolation_level=None)
     db.execute("PRAGMA journal_mode=WAL")
-    # FULL syncs the WAL on every commit, so a confirmed entry is on disk.
-    db.execute("PRAGMA synchronous=FULL")
+    # NORMAL writes every commit to the WAL before the node answers, so a confirmed
+    # entry survives a crash of the process. Only a crash of the whole machine may
+    # lose the last commits. FULL also syncs the disk on every commit, which took
+    # 125 ms in the median and up to 2 s on the course machines. That blocked the
+    # node longer than an election timeout, and the elections that followed wrote
+    # even more and kept the cluster without leaders for minutes.
+    db.execute("PRAGMA synchronous=NORMAL")
     db.execute(
         "CREATE TABLE IF NOT EXISTS raft_state ("
         "shard INTEGER PRIMARY KEY, term INTEGER NOT NULL, voted_for TEXT)"

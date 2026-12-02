@@ -4,6 +4,7 @@ import pytest
 from simnet import Network
 
 from knowdes.raft import NotLeaderError
+from knowdes.raft.group import MAX_APPEND_FACTS
 
 
 def put(n):
@@ -135,3 +136,39 @@ def test_gap_is_rejected():
     )
     assert not reply["success"]
     assert reply["last_index"] == 0
+
+
+async def test_lagging_follower_gets_the_log_in_bounded_messages():
+    # On the course machines a node that missed thousands of entries never caught up,
+    # because the whole log went in one message that took longer than the timeout.
+    net = Network()
+    sizes = []
+    for g in net.groups.values():
+        send = g.send
+
+        async def counted(peer, msg, send=send):
+            if msg["type"] == "AppendEntries":
+                sizes.append(len(msg["entries"]))
+            return await send(peer, msg)
+
+        g.send = counted
+    net.start()
+    try:
+        leader = await net.wait_for_leader()
+        follower = next(i for i in net.groups if i != leader.id)
+        net.down.add(follower)
+        batch = {"op": "batch", "facts": [put(n) for n in range(100)]}
+        for _ in range(25):
+            await leader.propose(batch)
+        for n in range(1500):
+            leader._append_entries(
+                leader.last_index + 1, [{"term": leader.term, "command": put(n)}]
+            )
+        index = await leader.propose(put(-1))
+        sizes.clear()
+        net.down.discard(follower)
+        await wait_until(lambda: net.groups[follower].commit_index >= index, timeout=5.0)
+        assert max(sizes) <= MAX_APPEND_FACTS
+        assert net.groups[follower].log == leader.log
+    finally:
+        await net.stop()
