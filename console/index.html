@@ -37,7 +37,7 @@
   /* Topology: links and messages on a canvas, the nodes as HTML on top. */
   #topo { position: relative; height: 470px; }
   #wires { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .node { position: absolute; width: 232px; transform: translate(-50%, -50%); background: var(--bg);
+  .node { position: absolute; width: 292px; transform: translate(-50%, -50%); background: var(--bg);
           border: 0.8px solid var(--ink); border-radius: 3px; padding: 8px 10px 9px; }
   .node.paused { border-style: dashed; color: var(--soft); }
   .node.gone { border-color: var(--line); color: var(--line); }
@@ -49,8 +49,10 @@
   .node .acts button { font: 12px/1 inherit; font-family: inherit; padding: 3px 6px; border: 0.8px solid var(--ink); border-radius: 3px; background: var(--bg); cursor: pointer; }
   .node .acts button:hover { background: var(--fill); }
   .node .acts button:disabled { color: var(--line); border-color: var(--line); cursor: default; }
-  .rep { display: grid; grid-template-columns: 22px 66px 1fr 40px; align-items: center; gap: 6px; height: 24px; font-size: 13px; font-variant-numeric: tabular-nums; }
-  .rep .s { color: var(--soft); }
+  .rep { display: grid; grid-template-columns: 22px 70px 52px 1fr 62px; align-items: center; gap: 6px; height: 24px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .rep > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rep .s, .rep .t { color: var(--soft); }
+  .rep .t { font-size: 12px; }
   .role { border: 0.8px solid var(--ink); border-radius: 3px; text-align: center; font-size: 12px; line-height: 17px; }
   .role.leader { background: var(--acc); font-weight: 700; }
   .role.candidate { background: var(--own); }
@@ -164,9 +166,10 @@
           <select id="type"><option>Get</option><option>Neighbors</option><option>Put</option><option>Delete</option></select>
           <label for="read">Read</label>
           <select id="read"><option value="leader">leader</option><option value="follower">follower</option></select>
-          <label for="s">Subject</label><input id="s" required value="CSM13001">
-          <label for="p">Predicate</label><input id="p">
-          <label for="o">Object</label><input id="o">
+          <label for="s">Subject</label><input id="s" required value="CSM13001" list="seen-s" autocomplete="off">
+          <label for="p">Predicate</label><input id="p" list="seen-p" autocomplete="off">
+          <label for="o">Object</label><input id="o" list="seen-o" autocomplete="off">
+          <datalist id="seen-s"></datalist><datalist id="seen-p"></datalist><datalist id="seen-o"></datalist>
           <label for="depth">Depth</label><input id="depth" type="number" min="1" max="3" value="2">
           <div class="go"><button>Send</button><span id="took"></span></div>
         </form>
@@ -312,7 +315,8 @@ function showStatus(snap) {
         const role = el("span", { className: "role" });
         const fill = el("i"), lead = el("em");
         const n = el("span", { className: "n" });
-        rep = { row: el("div", { className: "rep" }, el("span", { className: "s", textContent: "s" + r.shard }), role, el("div", { className: "bar" }, lead, fill), n), role, fill, lead, n, was: null };
+        const t = el("span", { className: "t" });
+        rep = { row: el("div", { className: "rep" }, el("span", { className: "s", textContent: "s" + r.shard }), role, t, el("div", { className: "bar" }, lead, fill), n), role, t, fill, lead, n, was: null };
         c.reps.set(r.shard, rep);
         const rows = [...c.reps.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v.row);
         c.card.append(...rows);
@@ -323,7 +327,9 @@ function showStatus(snap) {
       rep.row.className = "rep" + (isLead ? " lead" : "");
       // A paused node still believes in its old role, it is shown without the colour.
       rep.role.className = "role " + (st.paused ? "stale" : r.role);
-      rep.role.textContent = `${r.role} t${r.term}`;
+      rep.role.textContent = r.role;
+      rep.t.textContent = `t${r.term}`;
+      rep.t.title = `term ${r.term}`;
       // Bar: how much of the leader's applied log this replica has applied.
       const scale = Math.max(1, top);
       rep.fill.style.width = (100 * Math.min(r.last_applied, top) / scale) + "%";
@@ -791,6 +797,38 @@ function edgesOf(r, subject) {
   return out.slice(0, 40);
 }
 
+// Values seen in queries and answers, offered in the fields. Typing anything else still works.
+const SEEN_MAX = 300;
+const typed = { s: [], p: [], o: [] };
+try { Object.assign(typed, JSON.parse(localStorage.getItem("knowdes-seen")) ?? {}); } catch { /* fresh start */ }
+for (const field of Object.keys(typed)) if (!Array.isArray(typed[field])) typed[field] = [];
+
+function remember(field, value) {
+  value = String(value ?? "").trim();
+  if (!value || /^\d+ (objects|subjects)$/.test(value)) return;
+  const list = typed[field].filter((v) => v !== value);
+  list.unshift(value);
+  typed[field] = list.slice(0, SEEN_MAX);
+}
+
+function showSeen() {
+  for (const field of ["s", "p", "o"]) {
+    $("seen-" + field).replaceChildren(...[...typed[field]].sort().map((v) => el("option", { value: v })));
+  }
+  try { localStorage.setItem("knowdes-seen", JSON.stringify(typed)); } catch { /* storage full or off */ }
+}
+
+function learnFrom(msg, r) {
+  remember("s", msg.s); remember("p", msg.p); remember("o", msg.o);
+  for (const e of r.ok ? edgesOf(r, msg.s) : []) {
+    remember("s", e.from); remember("p", e.p); remember("o", e.to);
+    // Every node of the graph can be asked about, objects included.
+    remember("s", e.to);
+  }
+  showSeen();
+}
+showSeen();
+
 $("query").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const type = $("type").value;
@@ -805,6 +843,7 @@ $("query").addEventListener("submit", async (ev) => {
     const res = await fetch("/request", { method: "POST", body: JSON.stringify(msg) });
     const body = await res.json();
     const r = body.reply ?? body;
+    learnFrom(msg, r);
     const who = r.node ? ` by ${r.node}, ${r.read} read, applied ${r.applied}` : "";
     $("took").textContent = `${r.ok ? "" : "failed, "}${body.ms ?? "?"} ms${who}`;
     const answer = $("answer");
