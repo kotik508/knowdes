@@ -166,9 +166,9 @@
           <select id="type"><option>Get</option><option>Neighbors</option><option>Put</option><option>Delete</option></select>
           <label for="read">Read</label>
           <select id="read"><option value="leader">leader</option><option value="follower">follower</option></select>
-          <label for="s">Subject</label><input id="s" required value="CSM13001" list="seen-s" autocomplete="off">
-          <label for="p">Predicate</label><input id="p" list="seen-p" autocomplete="off">
-          <label for="o">Object</label><input id="o" list="seen-o" autocomplete="off">
+          <label for="s">Subject</label><input id="s" required value="CSM13001" list="seen-s" autocomplete="off" placeholder="type or pick">
+          <label for="p">Predicate</label><input id="p" list="seen-p" autocomplete="off" placeholder="type or pick">
+          <label for="o">Object</label><input id="o" list="seen-o" autocomplete="off" placeholder="type or pick">
           <datalist id="seen-s"></datalist><datalist id="seen-p"></datalist><datalist id="seen-o"></datalist>
           <label for="depth">Depth</label><input id="depth" type="number" min="1" max="3" value="2">
           <div class="go"><button>Send</button><span id="took"></span></div>
@@ -811,9 +811,24 @@ function remember(field, value) {
   typed[field] = list.slice(0, SEEN_MAX);
 }
 
+// Names stored in the cluster, asked once when the page opens and after each write.
+const stored = { s: [], p: [], o: [] };
+// The objects the load buttons write (w3-17) are no use as suggestions.
+const LOAD_OBJECT = /^w\d+-\d+$/;
+async function loadStored() {
+  try {
+    const res = await fetch("/request", { method: "POST", body: JSON.stringify({ type: "Values" }) });
+    const values = ((await res.json()).reply ?? {}).values;
+    if (!values) return;
+    for (const field of ["s", "p", "o"]) stored[field] = (values[field] ?? []).filter((v) => !LOAD_OBJECT.test(v));
+    showSeen();
+  } catch { /* the gateway is not reachable, the typed values still help */ }
+}
+
 function showSeen() {
   for (const field of ["s", "p", "o"]) {
-    $("seen-" + field).replaceChildren(...[...typed[field]].sort().map((v) => el("option", { value: v })));
+    const all = [...new Set([...typed[field], ...stored[field]])].sort((a, b) => a.localeCompare(b));
+    $("seen-" + field).replaceChildren(...all.map((v) => el("option", { value: v })));
   }
   try { localStorage.setItem("knowdes-seen", JSON.stringify(typed)); } catch { /* storage full or off */ }
 }
@@ -828,6 +843,7 @@ function learnFrom(msg, r) {
   showSeen();
 }
 showSeen();
+loadStored();
 
 $("query").addEventListener("submit", async (ev) => {
   ev.preventDefault();
@@ -844,6 +860,7 @@ $("query").addEventListener("submit", async (ev) => {
     const body = await res.json();
     const r = body.reply ?? body;
     learnFrom(msg, r);
+    if (r.ok && (type === "Put" || type === "Delete")) loadStored();
     const who = r.node ? ` by ${r.node}, ${r.read} read, applied ${r.applied}` : "";
     $("took").textContent = `${r.ok ? "" : "failed, "}${body.ms ?? "?"} ms${who}`;
     const answer = $("answer");

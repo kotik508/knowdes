@@ -164,6 +164,18 @@ class ShardStore:
         """Outgoing edges: predicate -> objects."""
         return {p: sorted(o) for p, o in self.out.get(subject, {}).items()}
 
+    def values(self, limit: int) -> dict[str, list[str]]:
+        """Some subjects, predicates and objects of this shard, sorted, at most limit each."""
+        predicates = {p for edges in self.out.values() for p in edges}
+        # An object is in this shard as the target of an edge or with its reverse edges.
+        objects = {o for edges in self.out.values() for os in edges.values() for o in os}
+        objects.update(self.into)
+        return {
+            "s": sorted(self.out)[:limit],
+            "p": sorted(predicates)[:limit],
+            "o": sorted(objects)[:limit],
+        }
+
     def incoming(self, obj: str) -> dict[str, list[str]]:
         """Reverse edges: predicate -> subjects that point at obj."""
         return {p: sorted(s) for p, s in self.into.get(obj, {}).items()}

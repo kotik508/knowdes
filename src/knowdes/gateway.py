@@ -175,7 +175,9 @@ class Gateway:
 
     async def request(self, m: Message) -> Message:
         start = time.perf_counter()
-        if m.get("type") in NODE_MESSAGES:
+        if m.get("type") == "Values":
+            reply = await self.values(m)
+        elif m.get("type") in NODE_MESSAGES:
             node = m.get("node")
             if node not in self.nodes:
                 reply = {"type": "Error", "error": f"unknown node {node}"}
@@ -191,6 +193,26 @@ class Gateway:
         else:
             reply = await self.router.handle(m)
         return {"reply": reply, "ms": round((time.perf_counter() - start) * 1000, 2)}
+
+    async def values(self, m: Message) -> Message:
+        """Names from every node that answers. Every node holds every shard, but one
+        may be down, so the replies are merged."""
+
+        async def ask(address: tuple[str, int]) -> Message | None:
+            try:
+                return await protocol.request(address, {**m, "type": "Values"}, POLL * 2)
+            except (OSError, TimeoutError, ValueError, json.JSONDecodeError):
+                return None
+
+        replies = await asyncio.gather(*(ask(a) for a in list(self.nodes.values())))
+        found: dict[str, set[str]] = {"s": set(), "p": set(), "o": set()}
+        for reply in replies:
+            for field, names in ((reply or {}).get("values") or {}).items():
+                if field in found:
+                    found[field].update(str(n) for n in names)
+        if not any(r and r.get("ok") for r in replies):
+            return {"type": "Error", "error": "no node answers"}
+        return {"type": "Reply", "ok": True, "values": {f: sorted(n) for f, n in found.items()}}
 
     # HTTP, only as much as the console needs.
 

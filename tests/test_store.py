@@ -60,3 +60,18 @@ def test_deleting_the_last_object_removes_the_subject():
     store.apply({"op": "delete", "s": "a", "p": "p", "o": "1"})
     store.apply({"op": "delete", "s": "missing", "p": "p", "o": "1"})
     assert store.out == {}
+
+
+def test_values_name_what_is_stored_and_forget_what_is_deleted():
+    # The console offers these names in its query fields.
+    store = ShardStore()
+    store.apply(put("CSM13001", "teacher", "niklander"))
+    store.apply({"op": "rput", "s": "CSM13002", "p": "room", "o": "Exactum_A111"})
+    store.apply(put("CSM13003", "credits", "5"))
+    store.apply({"op": "delete", "s": "CSM13003", "p": "credits", "o": "5"})
+    assert store.values(10) == {
+        "s": ["CSM13001"],
+        "p": ["teacher"],
+        "o": ["Exactum_A111", "niklander"],
+    }
+    assert store.values(1)["s"] == ["CSM13001"]

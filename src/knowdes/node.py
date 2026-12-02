@@ -54,6 +54,8 @@ SPREAD_AFTER = 2.0
 SPREAD_ALIVE = 0.3
 # Ops a transaction may write: facts and reverse edges.
 TX_FACT_OPS = ("put", "delete", "rput", "rdelete")
+# Most names per field a Values reply carries.
+VALUES_LIMIT = 2000
 # Listen addresses that mean "every interface" and never reach a particular node.
 WILDCARD_HOSTS = ("0.0.0.0", "::", "")
 
@@ -237,6 +239,8 @@ class StorageNode:
             return await self.tx_status(m)
         if kind == "Get":
             return await self.get(m)
+        if kind == "Values":
+            return self.values(m)
         return {"type": "Error", "error": f"unknown message type {kind}"}
 
     async def write(self, m: Message) -> Message:
@@ -255,6 +259,20 @@ class StorageNode:
         except TimeoutError:
             return {"type": "Error", "id": m.get("id"), "error": "not committed in time"}
         return {"type": "Reply", "id": m.get("id"), "ok": True, "index": index}
+
+    def values(self, m: Message) -> Message:
+        """Names stored on this node, for the suggestions in the console's query fields.
+
+        Read from the local replicas without asking a leader, so a newest write may be
+        missing. That is enough for suggestions.
+        """
+        limit = max(1, min(int(m.get("limit") or VALUES_LIMIT), VALUES_LIMIT))
+        found: dict[str, set[str]] = {"s": set(), "p": set(), "o": set()}
+        for store in self.stores.values():
+            for field, names in store.values(limit).items():
+                found[field].update(names)
+        values = {field: sorted(names)[:limit] for field, names in found.items()}
+        return {"type": "Reply", "id": m.get("id"), "ok": True, "values": values}
 
     async def get(self, m: Message) -> Message:
         """Edges of one node in both directions, at one of two read levels (#10).
