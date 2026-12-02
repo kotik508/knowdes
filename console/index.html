@@ -813,14 +813,14 @@ function remember(field, value) {
 
 // Names stored in the cluster, asked once when the page opens and after each write.
 const stored = { s: [], p: [], o: [] };
-// The objects the load buttons write (w3-17) are no use as suggestions.
-const LOAD_OBJECT = /^w\d+-\d+$/;
+// What the load buttons write (load-3 load w3-17) is no use as a suggestion.
+const LOAD_VALUE = { s: /^load-\d+$/, p: /^load$/, o: /^w\d+-\d+$/ };
 async function loadStored() {
   try {
     const res = await fetch("/request", { method: "POST", body: JSON.stringify({ type: "Values" }) });
     const values = ((await res.json()).reply ?? {}).values;
     if (!values) return;
-    for (const field of ["s", "p", "o"]) stored[field] = (values[field] ?? []).filter((v) => !LOAD_OBJECT.test(v));
+    for (const field of ["s", "p", "o"]) stored[field] = (values[field] ?? []).filter((v) => !LOAD_VALUE[field].test(v));
     showSeen();
   } catch { /* the gateway is not reachable, the typed values still help */ }
 }
