@@ -106,13 +106,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Serve the knowledge graph over MCP (stdio).")
     where = parser.add_mutually_exclusive_group(required=True)
     where.add_argument("--router", help="host:port of a router")
-    where.add_argument("--config", type=Path, help="use the first router of this cluster")
+    where.add_argument("--config", type=Path, help="use the router of this cluster on this machine")
     parser.add_argument("--read-only", action="store_true", help="only get and neighbors")
     args = parser.parse_args()
     if args.router:
         router = protocol.parse_address(args.router)
     else:
-        router = config.load(args.config).routers()[0]
+        router = config.load(args.config).local_router()
     build(router, args.read_only).run("stdio")
 
 

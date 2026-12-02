@@ -15,8 +15,10 @@ class Cluster:
     # Every machine runs a router next to its storage node on this port (#7).
     router_port: int = 7110
 
-    def routers(self) -> list[tuple[str, int]]:
-        return sorted({(host, self.router_port) for host, _ in self.nodes.values()})
+    def local_router(self) -> tuple[str, int]:
+        """The router on this machine. Routers listen only on 127.0.0.1, so the one
+        on another machine cannot be reached under its name."""
+        return ("127.0.0.1", self.router_port)
 
 
 def load(path: Path) -> Cluster:

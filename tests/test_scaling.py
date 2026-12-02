@@ -107,5 +107,23 @@ async def test_join_from_the_command_line(tmp_path):
         replies = [json.loads(line) for line in out.splitlines()]
         assert [r["shard"] for r in replies] == [0, 1, 2]
         assert all(r["ok"] and "n4" in r["members"] for r in replies)
+
+        # n4 is not in the config file. Placement still finds it when it leads a shard.
+        everyone = {n: ("127.0.0.1", p) for n, p in cluster.ports.items()}
+        leader = current_leaders(await status_of(everyone), 3)[0]
+        transfer = {"type": "Control", "action": "transfer", "shard": 0, "target": "n4"}
+        await cluster.request(leader, transfer)
+
+        async def n4_leads():
+            return current_leaders(await status_of(everyone), 3)[0] == "n4"
+
+        await until(n4_leads)
+        for shard in range(3):
+            cmd = [sys.executable, "-m", "knowdes.placement", "--config", str(config)]
+            cmd += ["--shard", str(shard), "--remove", "n4"]
+            proc = await asyncio.create_subprocess_exec(*cmd, stdout=subprocess.PIPE)
+            out, _ = await asyncio.wait_for(proc.communicate(), 60)
+            reply = json.loads(out)
+            assert reply.get("ok") and "n4" not in reply["members"], reply
     finally:
         cluster.stop()

@@ -159,7 +159,7 @@ def main() -> None:
     args = parser.parse_args()
 
     cluster = config.load(args.config)
-    router = protocol.parse_address(args.router) if args.router else cluster.routers()[0]
+    router = protocol.parse_address(args.router) if args.router else cluster.local_router()
     extra = {"label": args.label, "cluster_nodes": len(cluster.nodes)}
     if args.run == "writes":
         run = bench_writes(router, args.count, args.clients, **extra)

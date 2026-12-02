@@ -48,10 +48,14 @@ TX_RECOVERY_INTERVAL = 0.25
 # the leaders do not move while an election or a comeback is still going on.
 SPREAD_INTERVAL = 1.0
 SPREAD_AFTER = 2.0
-# A peer that answered within this time counts as up.
-SPREAD_ALIVE = 1.0
+# A peer that answered within this time counts as up. The leader asks every 50 ms,
+# so a peer paused or killed a moment ago drops out after six missed heartbeats and
+# gets no transfer that would stop the writes of the shard for an election timeout.
+SPREAD_ALIVE = 0.3
 # Ops a transaction may write: facts and reverse edges.
 TX_FACT_OPS = ("put", "delete", "rput", "rdelete")
+# Listen addresses that mean "every interface" and never reach a particular node.
+WILDCARD_HOSTS = ("0.0.0.0", "::", "")
 
 
 class StorageNode:
@@ -62,8 +66,12 @@ class StorageNode:
         shards: int = 3,
         data_dir: Path | None = None,
         empty: bool = False,
+        bind: str | None = None,
     ) -> None:
         self.id = node_id
+        # The host the server listens on. The address in self.addresses is the one the
+        # other nodes and clients reach this node at, and it goes into config entries.
+        self.bind = bind
         self.addresses = addresses
         self.shards = shards
         self.members = sorted(addresses)
@@ -114,7 +122,9 @@ class StorageNode:
 
     def learn_addresses(self, members: list[str], addresses: dict[str, list]) -> None:
         for node, address in addresses.items():
-            if node != self.id:
+            # Older config entries could carry a listen address like 0.0.0.0, which
+            # would make this node send to itself instead of to that node.
+            if node != self.id and address[0] not in WILDCARD_HOSTS:
                 self.addresses[node] = (address[0], int(address[1]))
 
     async def send(self, peer: str, msg: Message) -> Message | None:
@@ -129,7 +139,9 @@ class StorageNode:
 
     async def start(self) -> None:
         host, port = self.addresses[self.id]
-        self.server = await asyncio.start_server(self._serve, host, port, limit=protocol.LINE_LIMIT)
+        self.server = await asyncio.start_server(
+            self._serve, self.bind or host, port, limit=protocol.LINE_LIMIT
+        )
         self.started = True
         for group in self.groups.values():
             group.start()
@@ -671,13 +683,13 @@ def main() -> None:
     for peer in args.peer:
         peer_id, _, address = peer.partition("=")
         addresses[peer_id] = protocol.parse_address(address)
-    host, port = addresses[args.id]
-    if args.config and host not in ("127.0.0.1", "localhost"):
-        # On a course machine listen on every interface, as the name may not resolve locally.
-        addresses[args.id] = ("0.0.0.0", port)
+    host, _ = addresses[args.id]
+    # On a course machine listen on every interface, as the name may not resolve
+    # locally. The others still learn the name from the config.
+    bind = "0.0.0.0" if args.config and host not in ("127.0.0.1", "localhost") else None
 
     async def run() -> None:
-        node = StorageNode(args.id, addresses, shards, data_dir, empty=args.empty)
+        node = StorageNode(args.id, addresses, shards, data_dir, empty=args.empty, bind=bind)
         await node.start()
         try:
             await asyncio.Event().wait()

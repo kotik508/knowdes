@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 from pathlib import Path
 
@@ -74,7 +75,12 @@ def plan(status: dict[str, Message | None], shards: int) -> list[Move]:
     return moves
 
 
-async def status_of(nodes: dict[str, tuple[str, int]]) -> dict[str, Message | None]:
+async def status_of(
+    nodes: dict[str, tuple[str, int]], learn: bool = False
+) -> dict[str, Message | None]:
+    """Status of every node. With learn, the nodes the replies name are added to
+    nodes and asked as well, as a node that joined later is not in the config."""
+
     async def ask(address: tuple[str, int]) -> Message | None:
         try:
             return await protocol.request(address, {"type": "Status"}, TIMEOUT)
@@ -82,12 +88,21 @@ async def status_of(nodes: dict[str, tuple[str, int]]) -> dict[str, Message | No
             return None
 
     replies = await asyncio.gather(*(ask(a) for a in nodes.values()))
-    return dict(zip(nodes, replies, strict=True))
+    status = dict(zip(nodes, replies, strict=True))
+    if not learn:
+        return status
+    for reply in replies:
+        for node, address in ((reply or {}).get("addresses") or {}).items():
+            if node not in nodes:
+                nodes[node] = (address[0], int(address[1]))
+    new = [n for n in nodes if n not in status]
+    replies = await asyncio.gather(*(ask(nodes[n]) for n in new))
+    return {**status, **dict(zip(new, replies, strict=True))}
 
 
 async def balance(nodes: dict[str, tuple[str, int]], shards: int) -> list[Message]:
     """Carry out the plan, one transfer per shard, all shards at once."""
-    moves = plan(await status_of(nodes), shards)
+    moves = plan(await status_of(nodes, learn=True), shards)
 
     async def move(shard: int, leader: str, target: str) -> Message:
         msg = {"type": "Control", "action": "transfer", "shard": shard, "target": target}
@@ -104,7 +119,7 @@ async def change_replicas(
     nodes: dict[str, tuple[str, int]], shards: int, shard: int, msg: Message
 ) -> Message:
     """Send AddReplica or RemoveReplica to the leader of the shard, following one Redirect."""
-    leader = current_leaders(await status_of(nodes), shards).get(shard)
+    leader = current_leaders(await status_of(nodes, learn=True), shards).get(shard)
     if leader is None:
         return {"ok": False, "error": f"shard {shard} has no leader"}
     msg = {**msg, "shard": shard}
@@ -125,6 +140,15 @@ async def add_replica(
 async def remove_replica(
     nodes: dict[str, tuple[str, int]], shards: int, shard: int, node: str
 ) -> Message:
+    """Remove a replica. A leader does not remove itself, so it hands the shard on first."""
+    status = await status_of(nodes, learn=True)
+    if current_leaders(status, shards).get(shard) == node:
+        members = _replica(status[node], shard).get("members") or []
+        up = [m for m in members if m != node and (status.get(m) or {}).get("paused") is False]
+        if up:
+            msg = {"type": "Control", "action": "transfer", "shard": shard, "target": up[0]}
+            with contextlib.suppress(OSError, TimeoutError, ValueError, json.JSONDecodeError):
+                await protocol.request(nodes[node], msg, TIMEOUT)
     return await change_replicas(nodes, shards, shard, {"type": "RemoveReplica", "node": node})
 
 
@@ -166,7 +190,7 @@ def main() -> None:
         print(json.dumps(asyncio.run(run)))
         return
     if args.dry_run:
-        moves = plan(asyncio.run(status_of(nodes)), cluster.shards)
+        moves = plan(asyncio.run(status_of(nodes, learn=True)), cluster.shards)
         for shard, leader, target in moves:
             print(f"shard {shard}: {leader} -> {target}")
         if not moves:

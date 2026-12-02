@@ -46,14 +46,14 @@ def router_address(args: argparse.Namespace) -> tuple[str, int]:
     if args.router:
         return protocol.parse_address(args.router)
     if args.config:
-        return config.load(args.config).routers()[0]
+        return config.load(args.config).local_router()
     return ("127.0.0.1", 7110)
 
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="knowdes", description="Read and write the knowledge graph.")
     p.add_argument("--router", help="host:port of a router")
-    p.add_argument("--config", type=Path, help="cluster config, takes the first router")
+    p.add_argument("--config", type=Path, help="cluster config, takes the router on this machine")
     sub = p.add_subparsers(dest="cmd", required=True)
     for name in ("put", "delete"):
         w = sub.add_parser(name)

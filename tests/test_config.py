@@ -20,6 +20,12 @@ def test_course_cluster_has_three_machines():
     assert cluster.shards == 3
 
 
+def test_tools_use_the_router_on_this_machine():
+    # Routers listen on 127.0.0.1, the first router under its name was refused (#7).
+    cluster = config.load(DEPLOY / "cluster.toml")
+    assert cluster.local_router() == ("127.0.0.1", cluster.router_port)
+
+
 def test_local_cluster():
     cluster = config.load(DEPLOY / "local.toml")
     assert {port for _, port in cluster.nodes.values()} == {7101, 7102, 7103}
